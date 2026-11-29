@@ -65,7 +65,10 @@ def append_only(program: Program, rel: str) -> list[str]:
     return problems
 
 
-def load_ledger(program: Program) -> tuple[dict[str, list[dict]], list[str]]:
+def load_ledger(program: Program, history: bool = True) -> tuple[dict[str, list[dict]], list[str]]:
+    """The ledger's records and what is wrong with them. ``history`` also
+    checks each file against git for rewritten lines, which costs a git call
+    per commit; pages that only show the records leave it to the checks."""
     records: dict[str, list[dict]] = {}
     problems = []
     for filename, (schema, id_field, letter) in LEDGER.items():
@@ -74,7 +77,8 @@ def load_ledger(program: Program) -> tuple[dict[str, list[dict]], list[str]]:
         if not path.exists():
             problems.append(f"{rel} is missing")
             continue
-        problems += append_only(program, rel)
+        if history:
+            problems += append_only(program, rel)
         records[filename] = []
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if not line.strip():

@@ -4,6 +4,42 @@ Changes to RoboRobo, newest first, with the program that prompted each.
 When a program needs something done by hand, decide whether it's general;
 if it is, it goes here first and reaches the program through `program sync`.
 
+## 2026-11-29 (ids lead somewhere)
+
+Chris, reading L0009's pinned algorithm: "thoroughly impenetrable... all
+those D's and E's. If we are going to have them then they have to be links
+to something. Nobody is going to remember hundreds of Es and Ds."
+
+- Every experiment, decision and data folder has a page on the dashboard:
+  what an experiment expected, did and found; what a decision chose, why,
+  and what else was possible.
+- Their ids link to those pages wherever they are written, with what the
+  thing is on hover. That now includes rendered documents (pinned files,
+  progress notes, design documents), which had no links at all.
+- A line's page lists its experiments, under More.
+- The brief: ids are references, not explanations. Say the thing, then the
+  id once in parentheses; no ranges of ids, commit hashes or worktree paths
+  in prose. A pinned file shows the thing as it stands, not its change log.
+
+## 2026-11-29 (pages in seconds)
+
+- Drawing the dashboard verified the ledger's whole git history three
+  times over: about 40 of 46 seconds on sequel, on every look and after
+  every button. Pages now read the records without that; `program check`
+  and the service's checks still verify the history.
+
+## 2026-11-29 (the checker's wall of text)
+
+Chris: "The checker agent produces a wall of text. Is this a problem with
+the checker not taking a breath or bad presentation?" Both.
+
+- The page ran the review's paragraphs together. Record text now keeps its
+  paragraph breaks, and a review shows its first paragraph with the rest
+  folded.
+- A review has `findings` (title, detail, what to do) and `checked` (what
+  holds), and its `summary` is the verdict in two to four sentences.
+  The page shows findings as separate cards; the home page counts them.
+
 ## 2026-11-25 (a line starts defined)
 
 Chris: "when we start a line we need to make sure we get a clear

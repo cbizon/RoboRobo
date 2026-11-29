@@ -104,5 +104,20 @@ Read the summary's `run_conditions` and check them against the machine
 Write the review as JSON following `{{schemas}}/review.schema.json`, with
 the session's date and line, to `reviews/YYYY-MM-DD-L0013.json` (the line
 you were given). Never overwrite an existing review. Write the prose for a scientist who didn't watch: plain
-language, numbers in words with what they mean. Commit only that file, on
+language, numbers in words with what they mean.
+
+The review is read on a dashboard, in a hurry. Shape it so:
+
+- `summary`: the verdict, in two to four sentences. Can the run's account
+  be trusted, and what are the one or two things {{scientist}} must know?
+  Nothing else goes here: no timeline, no list of what you checked.
+- `findings`: one entry per thing that is wrong or unproven, most
+  important first. `title` is the finding in one plain sentence ("The
+  summary overstates the margin by a factor of a thousand"); `detail` is
+  the evidence in a short paragraph; `action` is what the line should do.
+- `checked`: what you checked that holds, one short sentence each
+  ("Every registration was committed before its data appeared").
+- Ids are references, not explanations: say the thing in words and give
+  its id once in parentheses. No ranges of ids, no commit hashes, no long
+  decimals unless the digits are the point. Commit only that file, on
 `main`, with a one-line message.

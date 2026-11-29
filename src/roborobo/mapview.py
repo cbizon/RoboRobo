@@ -76,9 +76,9 @@ def short(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def build(program: Program) -> dict:
+def build(program: Program, history: bool = True) -> dict:
     """Everything the page shows, as plain data."""
-    records, problems = load_ledger(program)
+    records, problems = load_ledger(program, history)
     summaries, summary_problems = documents(program, "sessions", "session-summary.schema.json")
     reviews, review_problems = documents(program, "reviews", "review.schema.json")
     if problems or summary_problems or review_problems:
@@ -214,8 +214,8 @@ def render(model: dict) -> str:
             .replace("/*DATA*/null", data))
 
 
-def write(program: Program, out: Path | None, nights: int) -> Path:
-    model = build(program)
+def write(program: Program, out: Path | None, nights: int, history: bool = True) -> Path:
+    model = build(program, history)
     model["mapNights"] = nights
     out = out or Path(program.data_dir).expanduser() / "map" / "index.html"
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -22,6 +22,11 @@ answered, and a box for anything else); earlier runs. A bar fixed to the
 foot of the window says what is saved and holds Start, the only thing that
 runs the line. Documents, notes, pause and close are folded under More.
 
+Every experiment, decision and data folder has a page too
+(``<program>/experiments|decisions|artifacts/<id>.html``), and its id links
+there wherever it is written, in records and in rendered documents alike,
+with what it is on hover.
+
 Every document a line keeps (files in ``lines/<line>/``, files its records
 point to, its runs' summaries and reviews) gets a page of its own
 (``<program>/docs/<path>.html``): Markdown rendered, JSON laid out, anything
@@ -30,6 +35,7 @@ else as text.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import html
 import json
@@ -45,7 +51,7 @@ from zoneinfo import ZoneInfo
 
 import markdown
 
-from roborobo import actions, cluster, mapview
+from roborobo import actions, artifacts, cluster, mapview
 from roborobo.config import Program
 from roborobo.gitutil import committed_at, git, show
 from roborobo.mapview import fold_lines
@@ -91,6 +97,7 @@ tr.inactive td { opacity: .75; }
 .state-stuck { background: var(--bad); } .state-queued, .state-jobs { background: var(--accent); }
 .state-idle, .state-closed, .state-paused, .state-dropped, .state-proposed { background: var(--muted); }
 a.term { color: inherit; text-decoration: underline dotted; cursor: help; }
+a.exp, a.dec, a.art { white-space: nowrap; }
 .ahead { margin-top: 6px; font-size: .88rem; }
 form.act button { font: inherit; font-weight: 600; padding: 5px 14px; border-radius: 6px;
   border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer;
@@ -124,6 +131,7 @@ blockquote { margin: 8px 0; padding: 4px 14px; border-left: 3px solid var(--line
 .who { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em;
   margin: 14px 0 4px; }
 .reply { border-left: 3px solid var(--line); padding: 2px 12px; margin: 8px 0; }
+.finding { border-left-color: var(--bad); } .finding p { margin: 4px 0; }
 .turn { border-left: 4px solid var(--warn); } .turn.done { border-left-color: var(--good); }
 .answered { margin: 8px 0 2px; white-space: pre-wrap; }
 details.card > summary { color: var(--fg); }
@@ -225,11 +233,16 @@ document.querySelectorAll("form.act").forEach(function (f) {
 class Marks:
     """Turns record text into HTML that links what it mentions: a term (or an
     alias) to its definition, shown on hover; a line's id or name to the
-    line's page; a document's path or file name to its page."""
+    line's page; a document's path or file name to its page; an experiment,
+    decision or data id (E0131, D0106, A0232) to its page, with what it is on
+    hover. An id nobody can follow is noise."""
 
     def __init__(self, program: Program, lines: dict[str, dict], terms: list[dict],
-                 base: str):
+                 base: str, records: dict | None = None):
         self.base = base
+        self.ids = record_ids(records or {})
+        self.experiment_lines = {eid: entry["registration"].get("line_id") for eid, entry in
+                                 fold_experiments(records or {}).items()}
         # lowercased text -> kind, href, title, and the exact spelling if only that counts
         self.targets: dict[str, tuple[str, str, str, str | None]] = {}
 
@@ -251,16 +264,25 @@ class Marks:
                 add(name, "line", f"lines/{lid}.html", f"line {lid}", exact=True)
         names = sorted(self.targets, key=len, reverse=True)
         self.pattern = re.compile(
-            r"(?<![\w/.-])(" + "|".join(re.escape(n) for n in names) + r")(?![\w/-]|\.\w)",
-            re.IGNORECASE) if names else None
+            r"(?<![\w/.-])(" + "|".join([re.escape(n) for n in names] + [r"[EDA]\d{4}"])
+            + r")(?![\w/-]|\.\w)", re.IGNORECASE)
+
+    def at(self, base: str) -> "Marks":
+        """The same links, for a page somewhere else."""
+        other = copy.copy(self)
+        other.base = base
+        return other
 
     def __call__(self, text) -> str:
         text = str(text or "")
-        if not self.pattern:
-            return esc(text)
         out, at = [], 0
         for found in self.pattern.finditer(text):
-            kind, href, title, exact = self.targets[found[1].lower()]
+            if found[1].lower() in self.targets:
+                kind, href, title, exact = self.targets[found[1].lower()]
+            elif found[1] in self.ids:
+                (kind, href, title), exact = self.ids[found[1]], None
+            else:
+                continue
             if exact and found[1] != exact:
                 continue
             out.append(esc(text[at:found.start()]))
@@ -269,6 +291,150 @@ class Marks:
             at = found.end()
         out.append(esc(text[at:]))
         return "".join(out)
+
+
+def fold_experiments(records: dict) -> dict[str, dict]:
+    """Each experiment: its latest registration, with its outcome if it has one."""
+    found: dict[str, dict] = {}
+    for record in records.get("experiments.jsonl", []):
+        entry = found.setdefault(record["experiment_id"], {"registration": {}, "outcome": None})
+        if record["record"] == "registration":
+            entry["registration"] = record
+        else:
+            entry["outcome"] = record
+    return found
+
+
+def record_ids(records: dict) -> dict[str, tuple[str, str, str]]:
+    """Every experiment, decision and data id: (kind, page, what it is in a line)."""
+    ids = {}
+    for eid, entry in fold_experiments(records).items():
+        reg, outcome = entry["registration"], entry["outcome"]
+        what = reg.get("title") or mapview.short(reg.get("hypothesis", ""), 140)
+        ids[eid] = ("exp", f"experiments/{eid}.html",
+                    f"Experiment: {what} ({outcome['status'] if outcome else 'no outcome yet'})")
+    for record in records.get("decisions.jsonl", []):
+        ids[record["decision_id"]] = (
+            "dec", f"decisions/{record['decision_id']}.html",
+            f"Decision ({record['status']}): {mapview.short(record['decision'], 220)}")
+    for aid, item in artifacts.fold(records.get("artifacts.jsonl", [])).items():
+        gone = ", deleted" if item.get("deleted") else ""
+        ids[aid] = ("art", f"artifacts/{aid}.html",
+                    f"Data: {item.get('files', '?')} files on {item.get('host', '?')}"
+                    + (f", from {item['experiment_id']}" if item.get("experiment_id") else "") + gone)
+    return ids
+
+
+def link_html(rendered: str, m: "Marks") -> str:
+    """Rendered HTML with what its text mentions linked, as in the records.
+    Text already inside a link or a code block is left alone."""
+    out, inside = [], 0
+    for part in re.split(r"(<[^>]+>)", rendered):
+        if part.startswith("<"):
+            if re.match(r"<(a|pre)\b", part):
+                inside += 1
+            elif re.match(r"</(a|pre)>", part):
+                inside -= 1
+            out.append(part)
+        else:
+            out.append(m(html.unescape(part)) if part.strip() and not inside else part)
+    return "".join(out)
+
+
+def prose(text, m: "Marks") -> str:
+    """Record text as paragraphs: a line break in the record is a break on
+    the page, so a long account doesn't run together."""
+    parts = [part.strip() for part in str(text or "").splitlines() if part.strip()]
+    return "".join(f"<p>{m(part)}</p>" for part in parts)
+
+
+def show_value(value, m: "Marks") -> str:
+    if isinstance(value, list):
+        return "<ul>" + "".join(f"<li>{show_value(item, m)}</li>" for item in value) + "</ul>"
+    if isinstance(value, dict):
+        return "<ul>" + "".join(f"<li><b>{esc(key)}:</b> {show_value(item, m)}</li>"
+                                for key, item in value.items()) + "</ul>"
+    return m(value)
+
+
+OUTCOME_KIND = {"supported": "good", "falsified": "bad", "inconclusive": "warn", "abandoned": "none"}
+
+
+def experiment_page(program: Program, eid: str, entry: dict, records: dict, m: "Marks") -> str:
+    reg, outcome = entry["registration"], entry["outcome"]
+    status = outcome["status"] if outcome else "no outcome yet"
+    out = [f"<p class=meta><a href='../../index.html'>← all lines</a></p>",
+           f"<h1>{esc(eid)} · {esc(reg.get('title') or 'Experiment')}</h1>",
+           f"<p class=now><span class={OUTCOME_KIND.get(status, 'none')}>{esc(status.capitalize())}"
+           "</span></p>",
+           "<p class=meta>" + " · ".join(filter(None, [
+               f"line {m(reg['line_id'])}" if reg.get("line_id") else "",
+               esc(reg.get("rq_id", "")), f"registered {esc(local(program, reg.get('at')))}"
+               if reg.get("at") else "", f"runs on {esc(reg['host'])}" if reg.get("host") else "",
+               f"replaces {m(reg['supersedes'])}" if reg.get("supersedes") else ""])) + "</p>"]
+    for label, key in (("What it expected", "hypothesis"), ("What it did", "method"),
+                       ("How it was judged", "judged_by"), ("It would be wrong if", "falsified_if")):
+        if reg.get(key):
+            out += [f"<h3>{label}</h3>", prose(reg[key], m)]
+    out.append("<h3>What happened</h3>")
+    if outcome:
+        out.append(prose(outcome.get("result", ""), m))
+        for label, key in (("Evidence", "evidence"), ("What it cost", "cost_actual")):
+            if outcome.get(key):
+                out += [f"<h3>{label}</h3>", show_value(outcome[key], m)]
+    else:
+        out.append("<p class=none>No outcome is recorded yet.</p>")
+    data = [aid for aid, item in artifacts.fold(records.get("artifacts.jsonl", [])).items()
+            if item.get("experiment_id") == eid]
+    if data:
+        out += ["<h3>Data it produced</h3>", "<p>" + ", ".join(m(aid) for aid in data) + "</p>"]
+    about = [r["decision_id"] for r in records.get("decisions.jsonl", [])
+             if eid in r.get("affects", [])]
+    if about:
+        out += ["<h3>Decisions about it</h3>", "<ul>" + "".join(
+            f"<li>{m(did)}: {esc(m.ids[did][2])}</li>" for did in dict.fromkeys(about)) + "</ul>"]
+    return page(f"{eid} · {reg.get('title', '')}", "\n".join(out))
+
+
+def decision_page(program: Program, record: dict, m: "Marks") -> str:
+    did = record["decision_id"]
+    out = ["<p class=meta><a href='../../index.html'>← all lines</a></p>",
+           f"<h1>{esc(did)} · a decision, {esc(record['status'])}</h1>",
+           f"<p class=meta>by {esc(record['by'])}, {esc(local(program, record['at']))}</p>",
+           prose(record["decision"], m)]
+    for label, key in (("Why", "rationale"), ("What else was possible", "alternatives"),
+                       ("What it affects", "affects"), ("Replaces", "supersedes")):
+        if record.get(key):
+            out += [f"<h3>{label}</h3>", show_value(record[key], m)]
+    return page(did, "\n".join(out))
+
+
+def artifact_page(program: Program, aid: str, item: dict, m: "Marks") -> str:
+    out = ["<p class=meta><a href='../../index.html'>← all lines</a></p>",
+           f"<h1>{esc(aid)} · data</h1>",
+           f"<p>{esc(item.get('files', '?'))} files, {esc(item.get('bytes', '?'))} bytes, on "
+           f"<b>{esc(item.get('host', '?'))}</b> at <code>{esc(item.get('path', '?'))}</code>"
+           + (" <span class=bad>(deleted)</span>" if item.get("deleted") else "") + "</p>"]
+    shown = {key: item[key] for key in ("experiment_id", "line_id", "provenance", "job", "code",
+                                        "inputs", "manifest", "note", "reason") if item.get(key)}
+    out.append(show_value(shown, m))
+    return page(aid, "\n".join(out))
+
+
+def write_record_pages(base: Path, program: Program, records: dict, m: "Marks") -> None:
+    """A page per experiment, decision and data folder, so every id mentioned
+    anywhere leads somewhere."""
+    here = m.at("../")
+    for name in ("experiments", "decisions", "artifacts"):
+        (base / name).mkdir(parents=True, exist_ok=True)
+    for eid, entry in fold_experiments(records).items():
+        (base / "experiments" / f"{eid}.html").write_text(
+            experiment_page(program, eid, entry, records, here))
+    latest = {r["decision_id"]: r for r in records.get("decisions.jsonl", [])}
+    for did, record in latest.items():
+        (base / "decisions" / f"{did}.html").write_text(decision_page(program, record, here))
+    for aid, item in artifacts.fold(records.get("artifacts.jsonl", [])).items():
+        (base / "artifacts" / f"{aid}.html").write_text(artifact_page(program, aid, item, here))
 
 
 def program_terms(records: dict) -> list[dict]:
@@ -499,7 +665,7 @@ def render_markdown(text: str) -> str:
     return md.convert(text)
 
 
-def render_file(path: Path) -> str:
+def render_file(path: Path, m: Marks | None = None) -> str:
     """A document's contents as HTML: Markdown rendered, JSON laid out, other
     text as is."""
     if path.stat().st_size > MAX_DOC_BYTES:
@@ -510,7 +676,7 @@ def render_file(path: Path) -> str:
     except UnicodeDecodeError:
         return "<p class=none>Not a text file.</p>"
     if path.suffix == ".md":
-        return render_markdown(text)
+        return link_html(render_markdown(text), m) if m else render_markdown(text)
     if path.suffix == ".json":
         try:
             text = json.dumps(json.loads(text), indent=2, ensure_ascii=False)
@@ -541,12 +707,14 @@ def pin_versions(program: Program, rel: str) -> list[tuple[str, int, str]]:
             (row.split("\t", 2) for row in out.splitlines() if row.strip())]
 
 
-def pin_body(raw: bytes, kind: str, image: str) -> str:
+def pin_body(raw: bytes, kind: str, image: str, m: Marks | None = None) -> str:
     """A pinned file's contents as HTML; an image is shown from ``image``."""
     if kind in (".svg", ".png", ".jpg"):
         return f"<img class=pin-img src='{esc(image)}' alt=''>"
     text = raw.decode(errors="replace")
-    return render_markdown(text) if kind == ".md" else f"<pre>{esc(text)}</pre>"
+    if kind != ".md":
+        return f"<pre>{esc(text)}</pre>"
+    return link_html(render_markdown(text), m) if m else render_markdown(text)
 
 
 def pin_block(program: Program, lid: str, pin: dict, m: Marks) -> str:
@@ -564,20 +732,23 @@ def pin_block(program: Program, lid: str, pin: dict, m: Marks) -> str:
     return (f"<div class=card>{head} <span class=meta>version {count} of {count}, "
             f"{esc(when(versions[-1][1], program.timezone))}{earlier} · "
             f"<a href='{folder}/{count}.html'>on its own page</a></span>"
-            f"<div class=pinbox>{pin_body((program.repo / rel).read_bytes(), kind, f'{folder}/{count}{kind}')}"
+            f"<div class=pinbox>{pin_body((program.repo / rel).read_bytes(), kind, f'{folder}/{count}{kind}', m)}"
             "</div></div>")
 
 
-def write_pins(base: Path, program: Program, lid: str, line: dict) -> None:
+def write_pins(base: Path, program: Program, lid: str, line: dict, m: Marks) -> None:
     """A page per version of each pinned item, each linked to the one before
     and after. Written again only when a new version appears."""
     for slug, pin in line.get("pinned", {}).items():
         rel = pin_file(program, lid, slug)
         versions = pin_versions(program, rel) if rel else []
         folder = base / "pins" / lid / slug
-        if not versions or (folder / f"{len(versions)}.html").exists():
+        made = folder / f"{len(versions)}.linked.html"  # the name changes when the layout does
+        if not versions or made.exists():
             continue
         folder.mkdir(parents=True, exist_ok=True)
+        made.write_text("")
+        here = m.at("../../../")
         count, kind = len(versions), Path(rel).suffix
         for number, (sha, at, subject) in enumerate(versions, 1):
             raw = show(program.repo, sha, rel) or b""
@@ -592,7 +763,7 @@ def write_pins(base: Path, program: Program, lid: str, line: dict) -> None:
                     f"<p class=pin-nav>{older} <b>Version {number} of {count}</b>, "
                     f"{esc(when(at, program.timezone))} {newer}</p>"
                     f"<p class=meta>What changed: {esc(subject)}</p>"
-                    f"<div class=doc>{pin_body(raw, kind, f'{number}{kind}')}</div>")
+                    f"<div class=doc>{pin_body(raw, kind, f'{number}{kind}', here)}</div>")
             (folder / f"{number}.html").write_text(page(f"{pin['title']} · {lid}", body))
 
 
@@ -715,11 +886,11 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
     """The home page's part for one program: its lines, grouped by what state
     each is in. Nothing is answered here; each line's page has its story and
     its questions."""
-    records, _ = load_ledger(program)
+    records, _ = load_ledger(program, history=False)
     lines = fold_lines(records.get("lines.jsonl", []))
     all_sessions, _ = line_documents_by_kind(program)
     sessions, reviews = latest_documents(program)
-    m = Marks(program, lines, program_terms(records), f"{program.name}/")
+    m = Marks(program, lines, program_terms(records), f"{program.name}/", records)
     open_jobs = [j for j in cluster.load_jobs(program) if not j.get("ended_at")]
     runs = conn.execute("SELECT * FROM runs WHERE program = ? ORDER BY id DESC",
                         (program.name,)).fetchall()
@@ -751,7 +922,9 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
         if session:
             reviewed = review and Path(review[0]).stem == Path(session[0]).stem
             facts.append("Last run " + esc(Path(session[0]).stem[:10]) + ": "
-                         + (f"checker {verdict_counts(review[1])}" if reviewed
+                         + (f"checker {verdict_counts(review[1])}" + (
+                             f", <span class=bad>{plural(len(review[1]['findings']), 'finding')}"
+                             "</span>" if review[1].get("findings") else "") if reviewed
                             else "<span class=warn>not checked</span>"))
         heard = last_heard(program, lid, line, all_sessions.get(lid, []), runs)
         quiet = heard and (datetime.now(timezone.utc).timestamp() - heard) > QUIET_DAYS * 86400
@@ -802,8 +975,27 @@ def run_story(program: Program, m: Marks, rel: str, doc: dict, review: tuple[str
     out.append("<p class=who>The checker (a second agent that tries to break the run's claims)</p>")
     if review:
         review_rel, checked = review
-        out.append(f"<p>{m(checked.get('summary', ''))} <a class=meta href='{esc(base)}docs/"
-                   f"{esc(review_rel)}.html'>full review</a></p>")
+        said = [part.strip() for part in checked.get("summary", "").splitlines() if part.strip()]
+        if said and len(said[0]) > 500:  # a first paragraph that is itself a wall: lead with two sentences
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", said[0])
+            said[:1] = [" ".join(sentences[:2]), " ".join(sentences[2:])] if len(sentences) > 2 \
+                else said[:1]
+        out.append(f"<p>{m(said[0]) if said else ''}</p>")
+        for finding in checked.get("findings", []):
+            out.append(f"<div class='reply finding'><b>{m(finding['title'])}</b>"
+                       f"{prose(finding['detail'], m)}"
+                       + (f"<p><span class=meta>What to do:</span> {m(finding['action'])}</p>"
+                          if finding.get("action") else "") + "</div>")
+        if checked.get("checked"):
+            out.append(f"<details><summary>{plural(len(checked['checked']), 'thing')} it checked "
+                       "that hold</summary><ul>"
+                       + "".join(f"<li>{m(item)}</li>" for item in checked["checked"])
+                       + "</ul></details>")
+        if len(said) > 1:
+            out.append("<details><summary>The rest of the checker's account</summary>"
+                       + "".join(f"<p>{m(part)}</p>" for part in said[1:]) + "</details>")
+        out.append(f"<p class=meta><a href='{esc(base)}docs/{esc(review_rel)}.html'>The full "
+                   "review</a></p>")
         for item in checked.get("reviews", []):
             kind = "good" if item["verdict"] == "holds" else "bad"
             out.append(f"<div class=reply><span class={kind}><b>{esc(item['verdict'])}</b></span>: "
@@ -829,6 +1021,7 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
     Everything else is folded under More."""
     lines = lines or {lid: line}
     m = m or Marks(program, lines, [], "../")
+    experiment_lines = m.experiment_lines
     runs = conn.execute("SELECT * FROM runs WHERE program = ? AND line = ? ORDER BY id DESC",
                         (program.name, lid)).fetchall()
     by_stem = {r["stem"]: r for r in runs}
@@ -854,7 +1047,7 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
 
     out.append("<h3>What this line is for</h3>")
     if line.get("purpose"):
-        out.append(f"<p>{m(line['purpose'])}</p>")
+        out.append(prose(line["purpose"], m))
     else:
         out.append("<p class=none>The agent hasn't written this yet; it will at the line's "
                    "next run.</p>")
@@ -865,7 +1058,7 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         out.append(f"<blockquote>{m(line['question'])}<br><span class=meta>{source}</span>"
                    "</blockquote>")
     out += ["<h3>Where it stands</h3>",
-            f"<p>{m(line.get('state', '')) or '<span class=none>not recorded</span>'}</p>",
+            prose(line.get("state", ""), m) or "<p class=none>not recorded</p>",
             f"<p>{ahead(line, m)}</p>"]
     if open_jobs:
         out.append("<p><b>Jobs running:</b> " + "; ".join(
@@ -974,9 +1167,16 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         out.append("</ul>")
     else:
         out.append("<p class=none>None yet.</p>")
+    mine = [eid for eid, (_, _, what) in m.ids.items()
+            if eid.startswith("E") and experiment_lines.get(eid) == lid]
+    if mine:
+        out.append("<h3>Its experiments, newest first</h3><ul>")
+        out += [f"<li>{m(eid)} {esc(m.ids[eid][2].removeprefix('Experiment: '))}</li>"
+                for eid in reversed(mine)]
+        out.append("</ul>")
     progress = program.repo / "lines" / lid / "progress.md"
     if progress.is_file():
-        out += ["<h3>Progress notes</h3>", f"<div class=doc>{render_file(progress)}</div>"]
+        out += ["<h3>Progress notes</h3>", f"<div class=doc>{render_file(progress, m)}</div>"]
     if len(told) > 6:
         out.append("<h3>Older runs</h3><table><tr><th>Run</th><th>Headline</th></tr>")
         out += [f"<tr><td><a href='../docs/{esc(rel)}.html'>{esc(Path(rel).stem)}</a></td>"
@@ -1035,32 +1235,34 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
     return page(f"{lid} · {line.get('name', '')}", "\n".join(out))
 
 
-def doc_page(program: Program, rel: str, lines_using: list[str]) -> str:
+def doc_page(program: Program, rel: str, lines_using: list[str], m: Marks | None = None) -> str:
     back = " · ".join(f"<a href='../{'../' * rel.count('/')}lines/{esc(lid)}.html'>{esc(lid)}</a>"
                       for lid in lines_using)
+    here = m.at("../" * (rel.count("/") + 1)) if m else None
     body = (f"<p class=meta>{back}</p><h1>{esc(rel)}</h1>"
-            f"<div class=doc>{render_file(program.repo / rel)}</div>")
+            f"<div class=doc>{render_file(program.repo / rel, here)}</div>")
     return page(rel, body)
 
 
 def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program,
                         notes: list[str]) -> None:
     """A page per line, and a page per document lines keep."""
-    records, _ = load_ledger(program)
+    records, _ = load_ledger(program, history=False)
     lines = fold_lines(records.get("lines.jsonl", []))
     sessions, reviews = line_documents_by_kind(program)
     base = folder / program.name
     used: dict[str, list[str]] = {}
     terms = program_terms(records)
-    m = Marks(program, lines, terms, "../")
+    m = Marks(program, lines, terms, "../", records)
     base.mkdir(parents=True, exist_ok=True)
+    write_record_pages(base, program, records, m)
     (base / "terms.html").write_text(terms_page(program, terms, m))
     for lid, line in lines.items():
         target = base / "lines" / f"{lid}.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(line_page(conn, program, lid, line, sessions.get(lid, []),
                                     reviews.get(lid, []), notes, lines, m))
-        write_pins(base, program, lid, line)
+        write_pins(base, program, lid, line, m)
         kept = [rel for rel, _ in line_documents(program, lid, line)]
         kept += [rel for rel, _ in sessions.get(lid, []) + reviews.get(lid, [])]
         for rel in kept:
@@ -1069,7 +1271,7 @@ def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program
     for rel, lids in used.items():
         target = base / "docs" / f"{rel}.html"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(doc_page(program, rel, sorted(set(lids))))
+        target.write_text(doc_page(program, rel, sorted(set(lids)), m))
 
 
 def write(state: Path, conn: sqlite3.Connection, programs: list[Program],
@@ -1079,7 +1281,7 @@ def write(state: Path, conn: sqlite3.Connection, programs: list[Program],
     folder.mkdir(parents=True, exist_ok=True)
     sections = []
     for program in programs:
-        mapview.write(program, folder / program.name / "map.html", 14)
+        mapview.write(program, folder / program.name / "map.html", 14, history=False)
         write_program_pages(folder, conn, program, looks.get(program.name, []))
         sections.append(program_section(conn, program, looks.get(program.name, [])))
     for name, lines in errors.items():
