@@ -23,7 +23,27 @@
       "minLength": 1
     },
     "summary": {
-      "$ref": "_common.schema.json#/$defs/text"
+      "$ref": "_common.schema.json#/$defs/text",
+      "description": "The verdict in two to four sentences: whether the run's account can be trusted, and the one or two things the scientist must know. What was checked and found goes in `findings` and `checked`, not here"
+    },
+    "findings": {
+      "type": "array",
+      "description": "What is wrong or unproven, most important first. Empty when nothing is",
+      "items": {
+        "type": "object",
+        "required": ["title", "detail"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 160, "description": "The finding in one plain sentence"},
+          "detail": {"$ref": "_common.schema.json#/$defs/text", "description": "The evidence for it, in a short paragraph"},
+          "action": {"$ref": "_common.schema.json#/$defs/text", "description": "What the line should do about it"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "checked": {
+      "type": "array",
+      "description": "What was checked and holds, one short sentence each",
+      "items": {"$ref": "_common.schema.json#/$defs/text"}
     },
     "reviews": {
       "type": "array",

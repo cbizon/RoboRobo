@@ -1095,3 +1095,76 @@ def test_a_line_keeps_pinned_items_with_their_earlier_versions(served, tmp_path,
     assert "Drift plot" not in line_page_of(tmp_path, "L0001")
     assert (pinned / "drift-plot.svg").exists()  # unpinning deletes nothing
     assert run("check", "--repo", served) == 0
+
+
+def test_ids_lead_somewhere(served, tmp_path):
+    """Chris, Nov 29: "all those D's and E's. If we are going to have them then
+    they have to be links to something"."""
+    at = "2026-11-17T12:00:00+00:00"
+    append(served, "experiments.jsonl", {
+        "record": "registration", "experiment_id": "E0001", "at": at, "by": "agent",
+        "rq_id": "RQ1", "line_id": "L0001", "title": "Heater off, then on",
+        "hypothesis": "The heater causes the drift.", "method": "Turn the heater off and on.",
+        "judged_by": "The drift check on both runs.",
+        "falsified_if": "The drift stays with the heater off.", "cost_estimate": {"cpu_hours": 1}})
+    append(served, "decisions.jsonl", {
+        "decision_id": "D0001", "at": at, "by": "agent", "status": "made",
+        "decision": "Measure drift over ten minutes, not one.",
+        "alternatives": ["One minute, as before."], "rationale": "One minute is inside the noise.",
+        "affects": ["E0001"]})
+    append(served, "lines.jsonl", line("L0001", "update",
+                                       state="The heater test (E0001) uses the longer window (D0001)."))
+    (served / "lines" / "L0001").mkdir(parents=True)
+    (served / "lines" / "L0001" / "progress.md").write_text(
+        "# Progress\n\nTested in E0001, after D0001. E0999 is not a thing.\n\n```\nE0001 in code\n```\n")
+    commit(served, "an experiment and a decision")
+    assert run("check", "--repo", served) == 0
+    index = dashboard_page(served, tmp_path, conn(tmp_path))
+    assert ("<a class=exp href='demo/experiments/E0001.html' title='Experiment: Heater off, then "
+            "on (no outcome yet)'>E0001</a>") in row(index, "L0001")
+    assert "<a class=dec href='demo/decisions/D0001.html' title='Decision (made): Measure drift" \
+        in row(index, "L0001")
+    page = line_page_of(tmp_path, "L0001")
+    assert "Tested in <a class=exp href='../experiments/E0001.html'" in page  # in a document too
+    assert "E0999 is not a thing." in page and "E0001 in code" in page  # unknown, or code: left alone
+    assert "<h3>Its experiments, newest first</h3>" in page
+    folder = tmp_path / "state" / "dashboard" / "demo"
+    experiment = (folder / "experiments" / "E0001.html").read_text()
+    assert "<h1>E0001 · Heater off, then on</h1>" in experiment
+    assert "<h3>What it expected</h3>" in experiment and "The heater causes the drift." in experiment
+    assert "No outcome is recorded yet." in experiment
+    assert "line <a class=line href='../lines/L0001.html'" in experiment
+    assert "<a class=dec href='../decisions/D0001.html'" in experiment  # the decision about it
+    decision = (folder / "decisions" / "D0001.html").read_text()
+    assert "Measure drift over ten minutes, not one." in decision
+    assert "<h3>Why</h3>" in decision and "One minute is inside the noise." in decision
+    assert "<a class=exp href='../experiments/E0001.html'" in decision
+    notes = (folder / "docs" / "lines" / "L0001" / "progress.md.html").read_text()
+    assert "<a class=exp href='../../../experiments/E0001.html'" in notes
+
+
+def test_a_review_reads_as_a_verdict_and_findings_not_a_wall(served, tmp_path):
+    """Chris, Nov 29: "The checker agent produces a wall of text"."""
+    db = conn(tmp_path)
+    look(served, db)
+    day = instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
+    look(served, db)
+    path = served / "reviews" / f"{day}-L0001.json"
+    review = json.loads(path.read_text())
+    review.update(summary="The account holds except for one margin.\nA second paragraph.\n\nA third.",
+                  findings=[{"title": "The margin is overstated a thousandfold.",
+                             "detail": "The evidence gives eight times, not ten thousand.",
+                             "action": "Withdraw the comparison."}],
+                  checked=["Every registration was committed before its data appeared."])
+    path.write_text(json.dumps(review))
+    commit(served, "a review with findings")
+    assert run("check", "--repo", served) == 0
+    index = dashboard_page(served, tmp_path, db)
+    assert "<span class=bad>1 finding</span>" in row(index, "L0001")
+    page = line_page_of(tmp_path, "L0001")
+    assert "<p>The account holds except for one margin.</p>" in page  # the verdict, alone
+    assert "<div class='reply finding'><b>The margin is overstated a thousandfold.</b>" in page
+    assert "What to do:</span> Withdraw the comparison." in page
+    assert "<summary>1 thing it checked that hold</summary>" in page
+    assert ("<details><summary>The rest of the checker's account</summary><p>A second paragraph.</p>"
+            "<p>A third.</p></details>") in page

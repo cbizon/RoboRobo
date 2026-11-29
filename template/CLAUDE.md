@@ -127,6 +127,15 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
   that has none, and update it when the line's aim changes. No shorthand
   from an old conversation: every name in it is in `terms.jsonl` or spelled
   out.
+- Ids are references, never explanations. {{scientist}} does not remember
+  what E0131 or D0106 was, and nobody could. In anything {{scientist}}
+  reads (`purpose`, `state`, `next`, headlines, answers, questions, pinned
+  files, progress notes): say the thing in words, then give its id once in
+  parentheses, as in "joining two slow stacks into one (E0129) failed".
+  The dashboard links every id to its page, so the id is there to be
+  followed, not to carry meaning. Never a list or range of ids in place of
+  content ("tested in E0108 to E0116"), no commit hashes, and no branch or
+  worktree paths in prose; those belong in the records.
 - A line can have **pinned** items (`pinned` in its record): the things
   {{scientist}} looks at first, such as its current algorithm in
   pseudocode, its phase diagram, its amplitude plot. Each is one file,
@@ -138,7 +147,13 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
   dashboard shows earlier versions from the file's history, so one commit
   per real change, with a message saying what changed. The file stands
   alone: a title, the date and source of what it shows, axes labelled,
-  every name in `terms.jsonl` or spelled out. If a line plainly has such a
+  every name in `terms.jsonl` or spelled out. A pinned file shows the thing
+  as it stands now, for someone reading it cold; it is not a change log.
+  No "before it…", no account of which commit or experiment brought each
+  part: the file's history keeps that. A pinned algorithm says what
+  problem it solves, then what happens, in the order it happens, in
+  numbered steps or pseudocode a reader could implement from, then each
+  parameter with its value and what it controls. If a line plainly has such a
   thing and nothing is pinned, pin it yourself with an `update` record.
 - With every `update` of a line's `state`, also give `next` (what the line
   does next, or what it is waiting for: a job, an answer, another line)
