@@ -45,6 +45,15 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-11-30 (where it stands, as bullets, with what changed)
+
+- Chris: "Where it stands" reads as a list but didn't look like one, and
+  nothing showed what the latest run changed. The state is shown as
+  bullets (its own lines, or its sentences), and a statement that wasn't
+  in the state before the latest run is marked new.
+- The brief asks for `state` as one statement per line, kept word for word
+  while it still holds, so the marks mean something.
+
 ## 2026-11-30 (ids are handed out, and held to)
 
 - Twice in a day two lines registered the same experiment number. The

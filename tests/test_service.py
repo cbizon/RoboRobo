@@ -476,7 +476,7 @@ def test_each_line_has_a_page_with_its_documents(served, tmp_path):
     folder = tmp_path / "state" / "dashboard" / "demo"
     line_page = (folder / "lines" / "L0001.html").read_text()
     assert "<h1>L0001 · Heater</h1>" in line_page
-    assert long_state.strip() in line_page  # in full, not cut
+    assert line_page.count("<li>The heater drives the drift.</li>") == 12  # in full, not cut
     assert "<b>Next:</b> <span class=none>not recorded</span>" in line_page
     assert "<strong>Done:</strong> the heater test." in line_page  # progress, rendered
     assert "href='../docs/lines/L0001/design.md.html'" in line_page
@@ -804,6 +804,7 @@ def test_terms_lines_and_documents_are_linked_where_they_are_mentioned(served, t
     assert "id='T0001'><b>Impulse step</b>" in terms and "also: impulse-step method" in terms
     line_page = (folder / "lines" / "L0001.html").read_text()
     assert "href='../terms.html#T0001'" in line_page
+    assert dashboard_marks_term_ids(served)
     assert "<b>Closes when:</b> The drift is explained" in line_page
     assert "branches: <a class=line href='../lines/L0003.html'>L0003 Fan</a>" in line_page
     fan = (folder / "lines" / "L0003.html").read_text()
@@ -1258,3 +1259,42 @@ def test_the_checkers_scratch_folder_is_not_data(served, tmp_path):
     scratch.mkdir(parents=True)
     (scratch / "recompute.json").write_text("{}")
     assert run("check", "--repo", served) == 0
+
+
+def test_where_it_stands_is_a_list_with_what_changed_marked(served, tmp_path):
+    """Chris, Nov 30: "It reads bulletized anyway but isn't visually easy to
+    see that way. And more importantly, new or modified bullets should be
+    visually marked. That makes it easy to know what was updated in this run"."""
+    db = conn(tmp_path)
+    append(served, "lines.jsonl", line("L0001", "update", at="2026-11-20T10:00:00+00:00",
+                                       state="The heater drives the drift. The fan does not."))
+    commit(served, "a first state")
+    dashboard_page(served, tmp_path, db)
+    page = line_page_of(tmp_path, "L0001")
+    assert "<ul class=stands><li>The heater drives the drift.</li><li>The fan does not.</li></ul>" in page
+    assert "class=changed" not in page  # a first state: nothing to compare with
+
+    append(served, "lines.jsonl", line(
+        "L0001", "update", at="2026-11-21T10:00:00+00:00",
+        state="- The heater drives the drift.\n- The fan matters above half speed.\n- The lid is next."))
+    append(served, "lines.jsonl", line(  # the same run, a few minutes on: still one update
+        "L0001", "update", at="2026-11-21T10:05:00+00:00",
+        state="- The heater drives the drift.\n- The fan matters above half speed.\n- The lid is next."))
+    commit(served, "a run's update")
+    dashboard_page(served, tmp_path, db)
+    page = line_page_of(tmp_path, "L0001")
+    assert "<li>The heater drives the drift.</li>" in page  # held, unmarked
+    assert "<li class=changed><span class=new>new</span> The fan matters above half speed.</li>" in page
+    assert "<li class=changed><span class=new>new</span> The lid is next.</li>" in page
+    assert "2 statements new or changed in the latest update (Nov 21), marked." in page
+
+
+
+def dashboard_marks_term_ids(served):
+    """A term cited by its id (T0001) links to its definition, like any id."""
+    from roborobo import dashboard
+    from roborobo.records import load_ledger
+    records, _ = load_ledger(config.load(served), history=False)
+    m = dashboard.Marks(config.load(served), {}, [], "../", records)
+    return ("<a class=term href='../terms.html#T0001' title='Impulse step: Advancing held spheres "
+            "by small pushes each step.'>T0001</a>") in m("the method (T0001) holds")
