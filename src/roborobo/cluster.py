@@ -202,6 +202,10 @@ def ship(h: Host, tree: Tree, run_dir: str) -> None:
               f"git -C {q(dest)} checkout -q {switch} {tree.commit}")
 
 
+THREAD_LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                 "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
+
+
 def wrapper(program: Program, h: Host, experiment: str, run_dir: str, command: list[str],
             time: str, mem: str, cpus: int) -> str:
     """The sbatch script for one job."""
@@ -213,7 +217,11 @@ def wrapper(program: Program, h: Host, experiment: str, run_dir: str, command: l
         options.append(f"--partition={h.partition}")
     if h.account:
         options.append(f"--account={h.account}")
-    env = {**h.env, "ROBOROBO_PROGRAM": program.name, "ROBOROBO_EXPERIMENT": experiment,
+    # Math libraries start a thread per core they can see, and each thread takes
+    # memory up front: on a 48-core node a one-core, 4 GB job dies before it
+    # starts. Hold them to the cores the job asked for; the host's own env wins.
+    threads = {name: str(cpus) for name in THREAD_LIMITS}
+    env = {**threads, **h.env, "ROBOROBO_PROGRAM": program.name, "ROBOROBO_EXPERIMENT": experiment,
            "ROBOROBO_RUN": run_dir, "ROBOROBO_IN": f"{run_dir}/in",
            "ROBOROBO_OUT": f"{run_dir}/out"}
     return "\n".join([

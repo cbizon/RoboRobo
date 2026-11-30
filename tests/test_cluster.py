@@ -150,6 +150,9 @@ def test_submit_then_collect(program, slurm, capsys):
     script = (Path(job["run_dir"]) / "job.sh").read_text()
     assert "#SBATCH --job-name=demo-E0001" in script and "#SBATCH --mem=1G" in script
     assert "export UV_LINK_MODE=copy" in script
+    # Nov 29: eleven one-core jobs died on a 48-core node, OpenBLAS unable to
+    # allocate for threads the job had no cores for.
+    assert "export OPENBLAS_NUM_THREADS=1" in script and "export OMP_NUM_THREADS=1" in script
 
     assert run("jobs", "--repo", program) == 0
     out = capsys.readouterr().out
