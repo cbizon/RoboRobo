@@ -4,6 +4,21 @@ Changes to RoboRobo, newest first, with the program that prompted each.
 When a program needs something done by hand, decide whether it's general;
 if it is, it goes here first and reaches the program through `program sync`.
 
+## 2026-11-29 (a job is recorded once)
+
+sequel: L0018 and L0019 ran at the same time and each ran `program jobs`.
+Both recorded the same 13 ended jobs of L0019, each on its own branch with
+its own artifact id. L0018 merged first; L0019's job records then conflicted
+with main's, its merge was aborted and the line paused with a finished run
+nobody could see.
+
+- `program jobs` in a line's worktree looks only at that line's jobs, and
+  says how many of other lines' it left. The service, in the program's
+  clone, still records every job.
+- One `program jobs` at a time reads and updates the job files (a lock in
+  the data folder's `jobs/`), so two at once can't both find a job
+  unrecorded.
+
 ## 2026-11-29 (ids lead somewhere)
 
 Chris, reading L0009's pinned algorithm: "thoroughly impenetrable... all
