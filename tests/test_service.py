@@ -1298,3 +1298,43 @@ def dashboard_marks_term_ids(served):
     m = dashboard.Marks(config.load(served), {}, [], "../", records)
     return ("<a class=term href='../terms.html#T0001' title='Impulse step: Advancing held spheres "
             "by small pushes each step.'>T0001</a>") in m("the method (T0001) holds")
+
+
+def test_branch_a_new_line_from_the_dashboard(served, tmp_path, acting):
+    """Chris, Nov 30: "What's the best way to start a new line? Specifically
+    one that branches from a current line"."""
+    db = conn(tmp_path)
+    look(served, db)
+    dashboard_page(served, tmp_path, db)
+    assert "<summary>Branch a new line from L0001</summary>" in line_page_of(tmp_path, "L0001")
+    code, said = acting(action="branch", line="L0001", name="Lid", purpose="", closes_when="x")
+    assert code == 403 and "a line starts with a clear definition" in said
+    code, said = acting(action="branch", line="L0001", name="Lid", referer="/demo/lines/L0004.html",
+                        purpose="Find out whether the lid changes the drift, since the heater alone doesn't explain it.",
+                        closes_when="The drift is the same with the lid off, or it isn't.",
+                        pin_title="Drift plot", pin_about="Drift against time, lid on and off.")
+    assert code == 200 and said.startswith("L0004 Lid is open, branching from L0001.")
+    opened = json.loads((served / "ledger" / "lines.jsonl").read_text().splitlines()[-1])
+    assert (opened["record"], opened["line_id"], opened["by"], opened["status"], opened["parent"]) == \
+        ("open", "L0004", "human", "active", "L0001")
+    assert opened["purpose"].startswith("Find out whether the lid") and opened["closes_when"]
+    assert opened["pinned"] == [{"slug": "drift-plot", "title": "Drift plot",
+                                 "about": "Drift against time, lid on and off."}]
+    assert run("check", "--repo", served) == 0
+    assert git(served, "rev-parse", "HEAD") == git(served, "rev-parse", "origin/main")  # pushed
+    page = line_page_of(tmp_path, "L0004")
+    assert "<h1>L0004 · Lid</h1>" in page and "Find out whether the lid changes the drift" in page
+    assert "from <a class=line href='../lines/L0001.html'>L0001 Heater</a>" in page
+    assert "Drift plot" in page and "Not made yet" in page
+    assert "1 instruction saved. Nothing runs until you press Start." in page
+    assert "L0004 Lid</a>" in line_page_of(tmp_path, "L0001")  # the parent shows its branch
+    look(served, db)
+    assert runs(db) == []  # nothing runs until Start
+    acting(action="start", line="L0004")
+    look(served, db)
+    (ran,) = runs(db)
+    assert ran["line"] == "L0004"
+    assert "Your instruction is lines/L0004/instruction.md" in prompts(tmp_path)[-2] or \
+        any("lines/L0004/instruction.md" in p for p in prompts(tmp_path))
+    assert "This is a new line, Lid, branching from L0001." in \
+        (served / "lines" / "L0004" / "instruction.md").read_text()

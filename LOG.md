@@ -45,6 +45,14 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-11-30 (branch a new line from the dashboard)
+
+- Opening a line meant instructing its parent, waiting for that run to
+  propose it, then approving it. A line's page now has "Branch a new line
+  from this one": name, what it is for, what closes it, and optionally
+  something to pin. The line is the scientist's, active at once, with the
+  parent set, and its definition saved as its first instruction for Start.
+
 ## 2026-11-30 (where it stands, as bullets, with what changed)
 
 - Chris: "Where it stands" reads as a list but didn't look like one, and

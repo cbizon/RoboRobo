@@ -117,7 +117,7 @@ div.doc table { width: auto; } pre { white-space: pre-wrap; word-break: break-wo
   padding-top: 4px; }
 .pin-img { max-width: 100%; height: auto; display: block; }
 .pin-nav { font-size: 1.05rem; } .pin-nav b { margin: 0 14px; }
-form.act input[name=title] { display: block; box-sizing: border-box; width: 100%; font: inherit;
+form.act input[name=title], form.act input[name=name], form.act input[name=pin_title] { display: block; box-sizing: border-box; width: 100%; font: inherit;
   margin-bottom: 4px; padding: 4px 6px; }
 .said { position: sticky; top: 8px; z-index: 2; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); }
 .row { background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
@@ -1299,6 +1299,23 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         out += [form(program, "unpin", f"Unpin {pin['title']}", lid, slug=slug)
                 for slug, pin in line.get("pinned", {}).items()]
     out.append("</details>")
+    branching = form(program, "branch", "Open the new line", lid,
+                     "<input name=name required minlength=2 maxlength=40 placeholder='Its name, "
+                     "a few words'>"
+                     "<textarea name=purpose required placeholder='What the new line is for, in "
+                     "your words: what it should find out or build, and why. This is its "
+                     "definition and its first instruction.'></textarea>"
+                     "<textarea name=closes_when required placeholder='What would close it: the "
+                     "result or decision that ends it, and what would keep it going'></textarea>"
+                     "<input name=pin_title maxlength=80 placeholder='Optional: something it "
+                     "should always show, for example Current algorithm (pseudocode)'>"
+                     "<textarea name=pin_about placeholder='Optional: what that must show'>"
+                     "</textarea>")
+    if branching:
+        out.append(f"<details class=more><summary>Branch a new line from {esc(lid)}</summary>"
+                   f"<p class=meta>The new line is yours and active at once, with {esc(lid)} as "
+                   "its parent. Nothing runs until you press Start on its page.</p>"
+                   f"{branching}</details>")
 
     if status == "active":
         can_start = acts and key not in ("running", "stuck") and label != "Starting"
@@ -1412,6 +1429,9 @@ class QuietHandler(SimpleHTTPRequestHandler):
             # Show it at once: redraw the pages, then go back to where the form was.
             rerender(self.state, self.repos)
             back = urlsplit(self.headers.get("Referer", "")).path or "/index.html"
+            opened = re.match(r"(L\d{4}) ", said) if fields.get("action") == "branch" else None
+            if opened:  # go to the line just opened
+                back = f"/{quote(fields.get('program', ''))}/lines/{opened[1]}.html"
             self.send_response(303)
             anchor = fields.get("anchor", "")
             mark = f"#{anchor}" if re.fullmatch(r"[\w-]+", anchor) else ""
