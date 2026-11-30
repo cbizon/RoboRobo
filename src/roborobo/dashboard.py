@@ -573,6 +573,21 @@ def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
             "answered": sum(1 for _, answer in questions if answer)}
 
 
+def job_counts(open_jobs: list[dict]) -> str:
+    states = [str(j.get("state") or "submitted").lower() for j in open_jobs]
+    return ", ".join(f"{states.count(state)} {state}" for state in dict.fromkeys(states))
+
+
+def jobs_badge(key: str, open_jobs: list[dict]) -> str:
+    """A second badge for a line whose state is about something else (it has
+    questions, its agent is working) while its jobs compute."""
+    if key == "jobs" or not open_jobs:
+        return ""
+    hosts = ", ".join(sorted({j["host"] for j in open_jobs}))
+    return (f" <span class='state state-jobs' title='{esc(job_counts(open_jobs))}'>"
+            f"{esc(plural(len(open_jobs), 'job'))} on {esc(hosts)}</span>")
+
+
 def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                summary: tuple[str, dict] | None, open_jobs: list[dict],
                notes: list[str]) -> tuple[str, str, str]:
@@ -608,10 +623,13 @@ def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         if saved:
             what = "Nothing runs until you press Start."
         elif events or open_jobs:
-            what = "It still runs when its jobs end, taking its stated defaults."
+            what = ("It isn't stopped: its jobs keep computing and it runs again when one "
+                    "ends, taking its stated defaults.")
         else:
             what = "Nothing runs until you press Start."
-        label = "Waiting on you" if asked > answered else "Ready when you are"
+        label = ("Ready when you are" if asked <= answered else
+                 "Waiting on you" if saved or not (events or open_jobs) else
+                 f"Has {plural(asked - answered, 'question')} for you")
         return "you", label, ", ".join(parts or ["your instructions are saved"]) + ". " + what
     if events:
         why = next((n.removeprefix("waiting: ") for n in notes
@@ -619,11 +637,9 @@ def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         return "queued", "Next agent run queued", why
     if open_jobs:
         hosts = ", ".join(sorted({j["host"] for j in open_jobs}))
-        states = [str(j.get("state") or "submitted").lower() for j in open_jobs]
-        counts = ", ".join(f"{states.count(state)} {state}" for state in dict.fromkeys(states))
         return "jobs", f"{plural(len(open_jobs), 'job')} on {hosts}", \
-            (f"{counts}, as of the service's last look. Nothing is stuck: the agent is idle "
-             "while they compute and runs again when one ends")
+            (f"{job_counts(open_jobs)}, as of the service's last look. Nothing is stuck: the "
+             "agent is idle while they compute and runs again when one ends")
     return "idle", "Idle", "nothing queued; it runs when you press Start on its page"
 
 
@@ -942,7 +958,7 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
             f"<div class='row' data-line='{esc(program.name)}/{esc(lid)}' data-sig='{sig}'>"
             f"<div class=row-head><a href='{href}'><b>{esc(lid)}</b> · {esc(line.get('name', ''))}"
             f"</a><span class=new hidden>new</span> <span class='state state-{esc(key)}'>"
-            f"{esc(label)}</span></div>"
+            f"{esc(label)}</span>{jobs_badge(key, jobs)}</div>"
             + (f"<div class=row-now>{m(detail[:1].upper() + detail[1:])}</div>" if detail else "")
             + f"<div class=row-what>{m(mapview.short(what, 260))}</div>"
             + (f"<div class='meta row-facts'>{' · '.join(facts)}</div>" if facts else "")
@@ -1044,7 +1060,7 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
     out = [mark_seen(f"{program.name}/{lid}", sig),
            "<p class=meta><a href='../../index.html'>← all lines</a></p>",
            f"<h1>{esc(lid)} · {esc(line.get('name', ''))}</h1>",
-           f"<p class=now><span class='state state-{esc(key)}'>{esc(label)}</span> {m(detail[:1].upper() + detail[1:])}</p>"]
+           f"<p class=now><span class='state state-{esc(key)}'>{esc(label)}</span>{jobs_badge(key, open_jobs)} {m(detail[:1].upper() + detail[1:])}</p>"]
     if key == "stuck":
         out.append("<div class=needs><div class='card bad'>Fix it in the line's worktree, then "
                    f"<code>program serve --resume {esc(program.name)}:{esc(lid)}</code>"

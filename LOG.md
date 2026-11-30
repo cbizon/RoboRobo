@@ -36,6 +36,13 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-30 (waiting on you, with jobs running)
+
+- A line with open questions and jobs computing read only "Waiting on
+  you". It now also carries a badge with its jobs, and says "Has 2
+  questions for you" when it isn't actually stopped; "Waiting on you" is
+  kept for a line that won't run until Start.
+
 ## 2026-11-29 (what "waiting on jobs" meant)
 
 - Chris read "Waiting on 20 jobs" and "Queued" as jobs stuck in the

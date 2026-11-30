@@ -1168,3 +1168,33 @@ def test_a_review_reads_as_a_verdict_and_findings_not_a_wall(served, tmp_path):
     assert "<summary>1 thing it checked that hold</summary>" in page
     assert ("<details><summary>The rest of the checker's account</summary><p>A second paragraph.</p>"
             "<p>A third.</p></details>") in page
+
+
+def test_a_line_with_questions_and_jobs_shows_both(served, tmp_path):
+    """Chris, Nov 30: "There are lines that say waiting on you but have things
+    running on hatteras"."""
+    from roborobo import dashboard
+    jobs = [{"host": "hatteras", "state": "RUNNING"}, {"host": "hatteras", "state": "RUNNING"},
+            {"host": "hatteras", "state": "PENDING"}]
+    assert dashboard.jobs_badge("you", jobs) == (
+        " <span class='state state-jobs' title='2 running, 1 pending'>3 jobs on hatteras</span>")
+    assert dashboard.jobs_badge("jobs", jobs) == "" and dashboard.jobs_badge("you", []) == ""
+    asked = {"date": "2026-11-17", "line_id": "L0003", "instruction": "none",
+             "headline": "A run with a question.", "experiments": [], "claims_changed": [],
+             "questions": [{"question": "Should the fan go faster?",
+                            "why_it_matters": "It decides the next run.",
+                            "default_if_unanswered": "Keep it where it is."}],
+             "budget": {}, "open_blockers": [],
+             "proposed_directions": [{"direction": "Keep going.", "rationale": "No reason to stop."}]}
+    (served / "sessions" / "2026-11-17-L0003.json").write_text(json.dumps(asked))
+    commit(served, "a run that asks")
+    db = conn(tmp_path)
+    prog = config.load(served)
+    line = dashboard.fold_lines([json.loads(r) for r in
+                                 (served / "ledger" / "lines.jsonl").read_text().splitlines()])["L0003"]
+    summary = ("sessions/2026-11-17-L0003.json", asked)
+    key, label, detail = dashboard.line_state(db, prog, "L0003", line, summary, jobs, [])
+    assert (key, label) == ("you", "Has 1 question for you")  # not stopped: its jobs are computing
+    assert "It isn't stopped" in detail
+    key, label, _ = dashboard.line_state(db, prog, "L0003", line, summary, [], [])
+    assert (key, label) == ("you", "Waiting on you")  # nothing runs until Start
