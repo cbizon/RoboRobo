@@ -49,7 +49,9 @@ def here() -> str:
     unless ``ROBOROBO_HOST`` names another, such as ``sterling`` for the
     service. Data recorded on one machine is only checked on that machine."""
     return os.environ.get("ROBOROBO_HOST", LOCAL)
-OPERATIONAL = {"tmp", "logs", "map", "jobs", "mirror"}
+# checker/ is the checker's own scratch (CHECKER.md sends it there): not data, and
+# a check that failed on it paused the line the checker had just reviewed.
+OPERATIONAL = {"tmp", "logs", "map", "jobs", "mirror", "checker"}
 IGNORED = {".DS_Store"}
 ARTIFACT_REF = re.compile(r"(A\d{4})(?::(.*))?")
 # Cited artifacts can't be deleted: the formal citations are claims and
