@@ -36,6 +36,16 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-30 (runs a restart left behind)
+
+- Two of sequel's runs were in progress when the service restarted on
+  Nov 30; their records never got an end, and the dashboard showed both
+  lines as running for ever. On starting, the service marks such runs
+  ended, with the reason.
+- sequel's checker left a `checker/` folder in the data folder, which
+  failed the check and paused L0019, though that is where its
+  instructions send its scratch. The check now leaves `checker/` alone.
+
 ## 2026-11-30 (a long run holds nothing else back)
 
 Chris: "so I need to let all runs finish before starting any new ones".

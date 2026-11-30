@@ -396,7 +396,8 @@ def due(conn, program: Program, at: datetime,
             ready.append(Due(line, events))
             continue
         runs_today, failed_today = conn.execute(
-            "SELECT COALESCE(SUM(counted), 0), COALESCE(SUM(1 - counted), 0) FROM runs "
+            "SELECT COALESCE(SUM(counted), 0), COALESCE(SUM(counted = 0 AND problems NOT LIKE "
+            "'%the service restarted while%'), 0) FROM runs "
             "WHERE program = ? AND line = ? AND day = ?", (program.name, line, day)).fetchone()
         if runs_today >= limits["max_runs_per_line_per_day"]:
             waiting.append(f"{line} has had {runs_today} runs today (the limit)")
@@ -730,6 +731,21 @@ def look(conn, program: Program, at: datetime | None = None, wait: bool = True,
     return notes
 
 
+def close_unfinished(conn) -> list[str]:
+    """Runs the last service left unfinished (it was restarted or it crashed
+    while they ran): nothing is running them now. Mark each ended, with why,
+    so its line isn't shown as running for ever; work it committed on its
+    branch is merged at the next look, like any finished work left there."""
+    stems = [row["stem"] for row in conn.execute("SELECT stem FROM runs WHERE ended IS NULL")]
+    conn.execute("UPDATE runs SET ended = ?, counted = 0, problems = ? WHERE ended IS NULL",
+                 (now_utc().isoformat(), json.dumps(
+                     ["the service restarted while this run was in progress; it has no "
+                      "summary, and what it committed on its line's branch is merged at the "
+                      "next look"])))
+    conn.commit()
+    return stems
+
+
 def write_status(state: Path, conn, looks: dict[str, list[str]]) -> None:
     out = [f"# RoboRobo service", "", f"Last look: {now_utc().isoformat()}", ""]
     for name, notes in looks.items():
@@ -766,6 +782,9 @@ def serve(repos: list[Path], state: Path, poll_minutes: float, once: bool = Fals
     # Ledger ids come from here, so lines running at once never take the same one
     # (records.next_id); forwarded commands inherit it.
     os.environ["ROBOROBO_IDS"] = str(state / "service.db")
+    for stem in close_unfinished(conn):
+        print(f"{now_utc():%Y-%m-%d %H:%M} {stem}: left unfinished by the last service; "
+              "marked ended", flush=True)
     if api_port:
         service_api.serve("0.0.0.0", api_port)
         print(f"agent pods' commands on port {api_port}", flush=True)

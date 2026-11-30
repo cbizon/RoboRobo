@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -1210,3 +1211,37 @@ def test_a_line_with_questions_and_jobs_shows_both(served, tmp_path):
     assert "It isn't stopped" in detail
     key, label, _ = dashboard.line_state(db, prog, "L0003", line, summary, [], [])
     assert (key, label) == ("you", "Waiting on you")  # nothing runs until Start
+
+
+def test_runs_a_restart_left_unfinished_are_closed(served, tmp_path):
+    """Nov 30: the service restarted with two runs in progress; their lines
+    showed as running for ever."""
+    db = conn(tmp_path)
+    look(served, db)
+    db.execute("INSERT INTO runs (program, line, day, stem, started, reasons) VALUES "
+               "('demo', 'L0001', '2026-11-30', '2026-11-30-L0001', ?, '[]')",
+               (service.now_utc().isoformat(),))
+    db.commit()
+    assert ">Running</span>" in row(dashboard_page(served, tmp_path, db), "L0001")
+    assert service.close_unfinished(db) == ["2026-11-30-L0001"]
+    (left,) = runs(db)
+    assert left["ended"] and "the service restarted while this run was in progress" in left["problems"]
+    assert ">Running</span>" not in row(dashboard_page(served, tmp_path, db), "L0001")
+    assert service.close_unfinished(db) == []
+    # it isn't held against the line: an instruction still runs today
+    for _ in range(3):
+        db.execute("INSERT INTO runs (program, line, day, stem, started, ended, reasons, counted, "
+                   "problems) SELECT program, line, day, stem || 'x', started, ended, reasons, 0, "
+                   "problems FROM runs LIMIT 1")
+    db.commit()
+    instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
+    notes = look(served, db, after=timedelta(days=0))
+    assert not any("ended without a summary (the limit)" in n for n in notes)
+
+
+def test_the_checkers_scratch_folder_is_not_data(served, tmp_path):
+    prog = config.load(served)
+    scratch = Path(prog.data_dir).expanduser() / "checker"
+    scratch.mkdir(parents=True)
+    (scratch / "recompute.json").write_text("{}")
+    assert run("check", "--repo", served) == 0
