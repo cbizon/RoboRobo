@@ -16,6 +16,9 @@ repository lock, then pushed:
 - ``pin``: name something the line must always keep current and show (its
   current algorithm, its phase diagram); the line makes it at its next run;
   ``unpin`` takes it off;
+- ``branch``: open a new line from an existing one, defined in the
+  scientist's words (what it is for, what closes it, what it always shows),
+  active at once, with its first instruction saved for Start;
 - ``start``: the scientist has said everything; the line runs next, whatever
   its daily limit or gap. Until then the line's automatic runs wait too;
 - ``resume``: let a paused program or line run again.
@@ -40,7 +43,7 @@ from roborobo import config, lines
 from roborobo.config import Program
 from roborobo.gitutil import git
 from roborobo.mapview import fold_lines
-from roborobo.records import schema_errors
+from roborobo.records import next_id, schema_errors
 
 LINE = re.compile(r"L\d{4}")
 MAX_TEXT = 8000
@@ -205,6 +208,57 @@ def pin(program: Program, lid: str, title: str, about: str, slug: str = "",
             f"current from then on; press Start on {lid} to run it now.")
 
 
+def branch(program: Program, parent: str, name: str, purpose: str, closes_when: str,
+           pin_title: str = "", pin_about: str = "") -> str:
+    """Open a new line that branches from ``parent``, as the scientist defines
+    it. It is the scientist's line and active from the start; its definition
+    is also its first instruction, saved for Start."""
+    line_of(program, parent)
+    name, purpose, closes_when = (name or "").strip(), (purpose or "").strip(), (closes_when or "").strip()
+    pin_title, pin_about = (pin_title or "").strip(), (pin_about or "").strip()
+    if not (2 <= len(name) <= 40):
+        raise Refused("give the line a short name (2 to 40 characters)")
+    if not purpose or not closes_when:
+        raise Refused("say what the line is for and what would close it: a line starts with a "
+                      "clear definition")
+    if bool(pin_title) != bool(pin_about):
+        raise Refused("to pin something, give both its title and what it must show")
+    if max(len(purpose), len(closes_when), len(pin_about)) > MAX_TEXT or len(pin_title) > 80:
+        raise Refused("that is too long")
+    at = now(program)
+    lid = next_id(program, "L")
+    record = {"record": "open", "line_id": lid, "at": at.isoformat(), "by": "human",
+              "night": at.date().isoformat(), "name": name, "status": "active", "parent": parent,
+              "question": purpose, "purpose": purpose, "closes_when": closes_when,
+              "question_source": f"{program.scientist}, opening the line from the dashboard, "
+                                 f"{at:%b %-d}"}
+    if pin_title:
+        slug = re.sub(r"[^a-z0-9]+", "-", pin_title.lower()).strip("-")
+        if not slug:
+            raise Refused("the pin's title needs some letters or digits")
+        record["pinned"] = [{"slug": slug, "title": pin_title, "about": pin_about}]
+    errors = schema_errors(record, "line.schema.json")
+    if errors:
+        raise Refused("that doesn't fit a line record: " + "; ".join(errors))
+    with (program.repo / "ledger" / "lines.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(record) + "\n")
+    path = program.repo / "lines" / lid / "instruction.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"# Instructions for {lid}\n\nNewest last. {program.scientist} writes this file.\n\n"
+        f"## {at:%Y-%m-%d %H:%M:%S}, {program.scientist}, from the dashboard\n\n"
+        f"This is a new line, {name}, branching from {parent}. Read {parent}'s progress notes "
+        f"and latest summary for where it starts from.\n\nWhat it is for: {purpose}\n\n"
+        f"It closes when: {closes_when}\n\n"
+        + (f"Always keep current and show: {pin_title} ({pin_about})\n\n" if pin_title else "")
+        + "For this first run: write the line's progress notes, say in the summary how you "
+          "read the definition above and what you will do first, and begin.\n")
+    commit(program, ["ledger/lines.jsonl", path.relative_to(program.repo).as_posix()],
+           f"{program.scientist} opened {lid} {name}, branching from {parent}, from the dashboard")
+    return (f"{lid} {name} is open, branching from {parent}. This is its page: add anything "
+            f"else you want it to know, then press Start for its first run.")
+
+
 def start(state: Path, program: Program, lid: str) -> str:
     """Start: everything the scientist wants to say to the line is said."""
     from roborobo import service
@@ -261,6 +315,10 @@ def perform(state: Path, repos: list[Path], form: dict[str, str]) -> str:
             said = pin(program, form.get("line", ""), form.get("title", ""), form.get("about", ""))
         elif action == "unpin":
             said = pin(program, form.get("line", ""), "", "", form.get("slug", ""), removed=True)
+        elif action == "branch":
+            said = branch(program, form.get("line", ""), form.get("name", ""),
+                          form.get("purpose", ""), form.get("closes_when", ""),
+                          form.get("pin_title", ""), form.get("pin_about", ""))
         elif action == "start":
             said = start(state, program, form.get("line", ""))
         else:
