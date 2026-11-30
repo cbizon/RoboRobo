@@ -21,6 +21,14 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-29 (jobs that died before they started)
+
+- Eleven of sequel's one-core Hatteras jobs failed within five seconds
+  with "OpenBLAS error: Memory allocation still failed": the library
+  started a thread per core of the node, each taking memory, inside a
+  4 GB limit. Every job script now holds the math libraries' threads to
+  the cores the job asked for; a host's `env` can still override.
+
 ## 2026-11-29 (pages in seconds)
 
 - Drawing the dashboard verified the ledger's whole git history three
