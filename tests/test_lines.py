@@ -192,3 +192,28 @@ def test_a_full_house_says_so(served, tmp_path, monkeypatch):
     assert sorted(r["line"] for r in runs(db)) == ["L0001", "L0003"]
     assert all(r["ended"] for r in runs(db)) and not service.IN_FLIGHT
 
+
+def test_a_run_may_correct_records_it_wrote_before_they_merge(parallel, tmp_path, monkeypatch):
+    """Nov 30: L0013 wrote two decisions with a mistake, fixed them in a later
+    commit of the same run, and was paused for rewriting the ledger. The
+    records had never reached main. What main holds stays untouchable."""
+    db = conn(tmp_path)
+    look(parallel, db)
+    monkeypatch.setenv("STAND_IN_MODE", "amend")
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n")
+    notes = look(parallel, db)
+    assert not any("paused" in n for n in notes)
+    (ran,) = runs(db)
+    assert json.loads(ran["problems"]) == []
+    ledger = (parallel / "ledger" / "lines.jsonl").read_text()
+    assert "mistake, corrected" in ledger and "mistaek" not in ledger  # merged, as corrected
+    assert check_program(config.load(parallel))[0] == []  # and main's own history holds
+
+    monkeypatch.setenv("STAND_IN_MODE", "tamper")
+    instruct(parallel, "## L0003 Fan\n\n1. Does the fan matter?\n")
+    notes = look(parallel, db)
+    tampered = runs(db)[-1]
+    assert "record(s) that main already holds" in tampered["problems"]
+    assert any(n.startswith("paused L0003") for n in notes)
+    assert "Radiator" not in (parallel / "ledger" / "lines.jsonl").read_text()
+

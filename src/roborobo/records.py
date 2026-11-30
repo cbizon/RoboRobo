@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from referencing import Registry, Resource
 
 from roborobo import SCHEMAS
 from roborobo.config import LEDGER, Program
-from roborobo.gitutil import has_head, history, is_merge, show
+from roborobo.gitutil import git, has_head, history, is_merge, show
 
 
 @cache
@@ -41,27 +42,59 @@ def schema_errors(document: object, schema: str) -> list[str]:
             for e in validator(schema).iter_errors(document)]
 
 
+def unmerged_base(repo: Path) -> str | None:
+    """In a line's own worktree: the commit where its branch last took in the
+    program's main branch (the one the first worktree has checked out).
+    Anywhere else, None."""
+    head = git(repo, "rev-parse", "--abbrev-ref", "HEAD", check=False).strip()
+    if not head.startswith("line/"):
+        return None
+    first = git(repo, "worktree", "list", "--porcelain", check=False).split("\n\n")[0]
+    main = re.search(r"^branch refs/heads/(.+)$", first, re.MULTILINE)
+    if not main or main[1] == head:
+        return None
+    return git(repo, "merge-base", "HEAD", main[1], check=False).strip() or None
+
+
 def append_only(program: Program, rel: str) -> list[str]:
     """Each committed version of a ledger file, and the working copy, must
-    extend the one before it byte for byte. A merge is the exception: it
-    brings in another branch's records (a line taking in main, a line merged
-    into main), which git's union merge may place among this branch's, so a
-    merge must keep every earlier line, in any position."""
+    extend the one before it byte for byte. Two exceptions:
+
+    - A merge brings in another branch's records (a line taking in main, a
+      line merged into main), which git's union merge may place among this
+      branch's, so a merge must keep every earlier line, in any position.
+    - On a line's branch, records that have not reached main are the run's
+      own work in progress: the run may correct them (a record it wrote with
+      a mistake, an id it must change). What main already holds must all
+      still be there. Once merged, main's history protects them like the rest."""
     if not has_head(program.repo):
         return []
+    base = unmerged_base(program.repo)
+    own = set(git(program.repo, "rev-list", f"{base}..HEAD").split()) if base else set()
     commits = history(program.repo, rel)
-    versions = [(commit[:8], show(program.repo, commit, rel) or b"", is_merge(program.repo, commit))
+    versions = [(commit, show(program.repo, commit, rel) or b"", is_merge(program.repo, commit))
                 for commit in commits]
-    versions.append(("working tree", (program.repo / rel).read_bytes(), False))
+    working = (program.repo / rel).read_bytes()
+    versions.append(("working tree", working, False))
     problems = []
     for (_, before, _), (name, after, merge) in zip(versions, versions[1:]):
+        if name in own or (base and name == "working tree"):
+            continue  # not on main yet: checked against main as a whole, below
         if merge:
             lost = Counter(before.splitlines()) - Counter(after.splitlines())
             if lost:
-                problems.append(f"{rel}: the merge {name} drops or changes {sum(lost.values())} "
-                                "earlier line(s) (the ledger is append-only)")
+                problems.append(f"{rel}: the merge {name[:8]} drops or changes "
+                                f"{sum(lost.values())} earlier line(s) (the ledger is append-only)")
         elif not after.startswith(before):
-            problems.append(f"{rel}: {name} rewrites earlier lines (the ledger is append-only)")
+            problems.append(f"{rel}: {name[:8] if name != 'working tree' else name} rewrites "
+                            "earlier lines (the ledger is append-only)")
+    if base:
+        lost = Counter((show(program.repo, base, rel) or b"").splitlines()) \
+            - Counter(working.splitlines())
+        if lost:
+            problems.append(f"{rel}: this line's branch drops or changes {sum(lost.values())} "
+                            "record(s) that main already holds (the ledger is append-only; a "
+                            "run may only correct records it wrote itself, before they merge)")
     return problems
 
 

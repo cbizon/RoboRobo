@@ -36,6 +36,26 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-30 (a run may correct what it just wrote)
+
+- L0013's run wrote two decisions with a schema mistake and fixed them in
+  a later commit of the same run; the append-only check called that
+  rewriting the ledger and paused the line. On a line's branch, records
+  that have not reached main are the run's work in progress and may be
+  corrected. Everything main holds must still be there, and once merged,
+  main's history protects the records like any other.
+
+## 2026-11-30 (an experiment number used twice)
+
+- L0009 and L0020, running at once, both registered E0166; one of the
+  agents took its number without `program next-id`. L0020's jobs had
+  ended and their data was recorded on main under that number before it
+  was noticed. An artifact's `updated` record may now correct the
+  experiment and line it belongs to, so the data could follow L0020's
+  experiment to a new number without rewriting main.
+- A line now always merges into main with a merge commit, never a
+  fast-forward, so main's history holds a run as one step.
+
 ## 2026-11-30 (runs a restart left behind)
 
 - Two of sequel's runs were in progress when the service restarted on

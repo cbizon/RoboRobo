@@ -281,3 +281,19 @@ def test_another_lines_run_folder_is_not_this_checkouts_problem(program):
 def test_record_is_run_by_the_service_for_agent_pods():
     from roborobo import service_api
     assert "record" in service_api.FORWARDED and "delete" not in service_api.FORWARDED
+
+
+def test_an_updated_record_can_correct_the_experiment():
+    """Nov 30: an experiment was renumbered after its jobs' data was on main."""
+    from roborobo import artifacts
+    created = {"record": "created", "artifact_id": "A0001", "at": "2026-11-30T00:00:00Z",
+               "by": "agent", "host": "hatteras", "path": "/x", "provenance": "job",
+               "experiment_id": "E0166", "line_id": "L0020", "files": 1, "bytes": 2,
+               "manifest": "ledger/manifests/A0001-1.tsv", "manifest_sha256": "0" * 64}
+    fixed = {"record": "updated", "artifact_id": "A0001", "at": "2026-11-30T01:00:00Z",
+             "by": "human", "experiment_id": "E0171", "files": 1, "bytes": 2,
+             "manifest": "ledger/manifests/A0001-1.tsv", "manifest_sha256": "0" * 64}
+    from roborobo.records import schema_errors
+    assert schema_errors(fixed, "artifact.schema.json") == []
+    state = artifacts.fold([created, fixed])["A0001"]
+    assert (state["experiment_id"], state["line_id"]) == ("E0171", "L0020")
