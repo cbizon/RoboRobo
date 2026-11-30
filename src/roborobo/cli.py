@@ -114,7 +114,9 @@ def cmd_run_night(args) -> int:
 
 
 def cmd_next_id(args) -> int:
-    print(next_id(config.load(args.repo), args.letter))
+    program = config.load(args.repo)
+    for _ in range(args.count):
+        print(next_id(program, args.letter))
     return 0
 
 
@@ -256,6 +258,8 @@ def main(argv=None) -> None:
     nid = sub.add_parser("next-id", help="next free ledger id")
     nid.add_argument("letter", choices=["E", "C", "D", "B", "L", "T", "A"])
     nid.add_argument("--repo", type=Path, default=Path.cwd())
+    nid.add_argument("--count", type=int, default=1, choices=range(1, 51), metavar="N",
+                     help="hand out N ids, one per line (never count on from one by hand)")
     nid.set_defaults(func=cmd_next_id)
     sj = sub.add_parser("submit", help="run a job on a cluster in program.toml [hosts]")
     sj.add_argument("--repo", type=Path, default=Path.cwd())

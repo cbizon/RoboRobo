@@ -45,6 +45,16 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-11-30 (ids are handed out, and held to)
+
+- Twice in a day two lines registered the same experiment number. The
+  service has handed out ids since Nov 24, but an agent would take one and
+  count on from it by hand, landing on the number another line had just
+  been given. The service now notes which line each id went to, and
+  `program check` in a line's run refuses any new id the line wasn't
+  handed, so the run renumbers it before it can reach main.
+- `program next-id E --count N` hands out several at once.
+
 ## 2026-11-30 (a branch that wasn't a line)
 
 - A run left a branch named `line/L0019-submitted-1b74491`. The service

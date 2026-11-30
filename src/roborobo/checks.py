@@ -7,7 +7,7 @@ from roborobo import artifacts, render
 from roborobo.approvals import verify
 from roborobo.config import Program
 from roborobo.records import (blockers_carried, budgets, documents, ledger_consistency,
-                              load_ledger)
+                              load_ledger, unissued_ids)
 
 
 def check_program(program: Program, remote: str = "origin") -> tuple[list[str], list[str]]:
@@ -26,7 +26,7 @@ def check_program(program: Program, remote: str = "origin") -> tuple[list[str], 
                          + ", ".join(facts["approvals_last_day"]))
 
     records, ledger_problems = load_ledger(program)
-    problems += ledger_problems + ledger_consistency(records)
+    problems += ledger_problems + ledger_consistency(records) + unissued_ids(program)
     summaries, summary_problems = documents(program, "sessions", "session-summary.schema.json")
     _, review_problems = documents(program, "reviews", "review.schema.json")
     problems += summary_problems + review_problems + blockers_carried(records, summaries)

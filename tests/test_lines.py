@@ -232,3 +232,31 @@ def test_a_branch_beside_a_lines_is_not_a_line(served, tmp_path):
     notes = look(served, db)
     assert not any("paused" in n or "merged" in n for n in notes)
 
+
+
+def test_a_line_is_held_to_the_ids_it_was_handed(parallel, tmp_path, monkeypatch):
+    """Nov 30: L0019 took E0171 from the service and used E0172 by hand, the
+    number just handed to L0020. An id a line wasn't handed fails its run's
+    check, before it can reach main; one it was handed passes."""
+    db = conn(tmp_path)
+    look(parallel, db)
+    ids = tmp_path / "state" / "service.db"
+    monkeypatch.setenv("ROBOROBO_IDS", str(ids))
+    monkeypatch.setenv("STAND_IN_MODE", "register")  # registers E0001 without asking
+    assert records.reserve(ids, "demo", "E", 1, "demo.L0003") == 1  # E0001 is L0003's
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n")
+    notes = look(parallel, db)
+    (ran,) = runs(db)
+    assert "E0001 wasn't handed to this line by `program next-id E`" in ran["problems"]
+    assert any(n.startswith("paused L0001") for n in notes)
+    assert "E0001" not in (parallel / "ledger" / "experiments.jsonl").read_text()  # not on main
+
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n\n## L0003 Fan\n\n1. Does the fan matter?\n")
+    notes = look(parallel, db)  # L0003 registers the id it was handed
+    fan = [r for r in runs(db) if r["line"] == "L0003"][-1]
+    assert json.loads(fan["problems"]) == []
+    assert "E0001" in (parallel / "ledger" / "experiments.jsonl").read_text()
+    assert run("next-id", "E", "--count", "2", "--repo", parallel) == 0
+    held = [row for row in __import__("sqlite3").connect(ids).execute(
+        "SELECT number, holder FROM issued WHERE letter = 'E' ORDER BY number")]
+    assert held == [(1, "demo.L0003"), (2, "demo"), (3, "demo")]

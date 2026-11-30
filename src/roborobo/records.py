@@ -300,7 +300,8 @@ def next_id(program: Program, letter: str) -> str:
     """The next free ledger id. Lines running in parallel (roborobo.lines) each
     see only their own branch's ledger, so in the service ids come from its
     database (``ROBOROBO_IDS``): the larger of the highest id in this ledger
-    and the last one handed out, reserved atomically."""
+    and the last one handed out, reserved atomically, and logged against the
+    checkout that asked (``unissued_ids`` holds a line to what it was given)."""
     for filename, (_, id_field, prefix) in LEDGER.items():
         if prefix == letter:
             path = program.repo / "ledger" / filename
@@ -309,27 +310,88 @@ def next_id(program: Program, letter: str) -> str:
             number = max(numbers, default=0) + 1
             database = os.environ.get("ROBOROBO_IDS")
             if database:
-                number = reserve(Path(database), program.name, letter, number)
+                number = reserve(Path(database), program.name, letter, number,
+                                 program.repo.resolve().name)
             return f"{letter}{number:04d}"
     raise ValueError(f"no ledger uses ids starting with {letter!r}; use one of E, C, D, B, L, T, A")
+
+
+def unissued_ids(program: Program) -> list[str]:
+    """In a line's worktree under the service: every id the line's branch adds
+    must be one ``program next-id`` handed to this line. An agent that takes
+    one id and counts on from it by hand lands on the id another line, running
+    at the same time, was just given; that reached main twice in November."""
+    database = os.environ.get("ROBOROBO_IDS")
+    base = unmerged_base(program.repo) if database and has_head(program.repo) else None
+    if not base:
+        return []
+    conn = sqlite3.connect(database, timeout=RESERVE_TIMEOUT)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        if "issued" not in tables:
+            return []
+        since = dict(conn.execute("SELECT letter, logged_from FROM ids WHERE program = ? AND "
+                                  "logged_from IS NOT NULL", (program.name,)))
+        mine = {(letter, number) for letter, number in conn.execute(
+            "SELECT letter, number FROM issued WHERE program = ? AND holder = ?",
+            (program.name, program.repo.resolve().name))}
+    finally:
+        conn.close()
+
+    def ids(text: str, id_field: str) -> set[str]:
+        found = set()
+        for row in text.splitlines():
+            try:
+                found.add(str(json.loads(row).get(id_field, "")))
+            except ValueError:
+                pass  # reported by load_ledger
+        return found
+
+    problems = []
+    for filename, (_, id_field, letter) in LEDGER.items():
+        rel = f"ledger/{filename}"
+        path = program.repo / rel
+        if letter not in since or not path.exists():
+            continue
+        added = ids(path.read_text(), id_field) \
+            - ids((show(program.repo, base, rel) or b"").decode(), id_field)
+        for new in sorted(added):
+            if not (new.startswith(letter) and new[1:].isdigit()):
+                continue
+            number = int(new[1:])
+            if number > since[letter] and (letter, number) not in mine:
+                problems.append(
+                    f"{rel}: {new} wasn't handed to this line by `program next-id {letter}`. "
+                    "Another line running now may hold it. Take every id from `program "
+                    "next-id` (`--count N` for several), never by adding to one you have, "
+                    f"and renumber {new} in what this run wrote")
+    return problems
 
 
 RESERVE_TIMEOUT = 60  # seconds to wait for the database
 
 
-def reserve(database: Path, program: str, letter: str, at_least: int) -> int:
+def reserve(database: Path, program: str, letter: str, at_least: int, holder: str = "") -> int:
     """Hand out the next id number for a program and letter, never one handed
-    out before, and never below ``at_least``."""
+    out before, and never below ``at_least``; note who it went to."""
     conn = sqlite3.connect(database, timeout=RESERVE_TIMEOUT, isolation_level=None)
     try:
         conn.execute("CREATE TABLE IF NOT EXISTS ids (program TEXT, letter TEXT, last INTEGER, "
                      "PRIMARY KEY (program, letter))")
+        if "logged_from" not in {row[1] for row in conn.execute("PRAGMA table_info(ids)")}:
+            conn.execute("ALTER TABLE ids ADD COLUMN logged_from INTEGER")
+        conn.execute("CREATE TABLE IF NOT EXISTS issued (program TEXT, letter TEXT, number INTEGER, "
+                     "holder TEXT, at TEXT, PRIMARY KEY (program, letter, number))")
         conn.execute("BEGIN IMMEDIATE")  # one reservation at a time, across processes
-        row = conn.execute("SELECT last FROM ids WHERE program = ? AND letter = ?",
+        row = conn.execute("SELECT last, logged_from FROM ids WHERE program = ? AND letter = ?",
                            (program, letter)).fetchone()
         number = max(at_least, (row[0] + 1) if row else 0)
-        conn.execute("INSERT OR REPLACE INTO ids (program, letter, last) VALUES (?, ?, ?)",
-                     (program, letter, number))
+        # Ids up to here were handed out before anyone kept note of to whom.
+        logged_from = row[1] if row and row[1] is not None else number - 1
+        conn.execute("INSERT OR REPLACE INTO ids (program, letter, last, logged_from) "
+                     "VALUES (?, ?, ?, ?)", (program, letter, number, logged_from))
+        conn.execute("INSERT INTO issued (program, letter, number, holder, at) VALUES (?, ?, ?, ?, ?)",
+                     (program, letter, number, holder, datetime.now(UTC).isoformat()))
         conn.execute("COMMIT")
         return number
     finally:
