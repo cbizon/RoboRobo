@@ -70,6 +70,19 @@ else:
             time.sleep(0.1)
         else:
             sys.exit("never let go")
+    if mode == "amend":  # write a record, commit it, then correct it in the same run
+        note = {"record": "note", "line_id": lid, "at": "2026-11-23T12:00:00Z", "by": "agent",
+                "night": path[9:19], "text": "A note with a mistaek."}
+        with open("ledger/lines.jsonl", "a") as f:
+            f.write(json.dumps(note) + "\n")
+        subprocess.run(["git", "commit", "-q", "-am", f"{lid} first try"], check=True)
+        text = open("ledger/lines.jsonl").read().replace("mistaek", "mistake, corrected")
+        open("ledger/lines.jsonl", "w").write(text)
+        subprocess.run(["git", "add", "ledger/lines.jsonl"], check=True)
+    if mode == "tamper":  # change a record main already holds
+        text = open("ledger/lines.jsonl").read().replace("Heater", "Radiator", 1)
+        open("ledger/lines.jsonl", "w").write(text)
+        subprocess.run(["git", "add", "ledger/lines.jsonl"], check=True)
     if mode == "same-file":  # two lines writing the same new file differently
         with open("method.md", "w") as f:
             f.write(f"# Method\n\nHow it is done, as {lid} sees it.\n")

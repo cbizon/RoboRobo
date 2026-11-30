@@ -119,6 +119,10 @@ def fold(records: list[dict]) -> dict[str, dict]:
             if record["record"] == "updated":
                 state[aid].update({k: record[k] for k in
                                    ("files", "bytes", "manifest", "manifest_sha256")})
+                # A later record may also correct which experiment and line the
+                # data belongs to (an experiment renumbered after its jobs ran).
+                state[aid].update({k: record[k] for k in ("experiment_id", "line_id")
+                                   if k in record})
                 state[aid]["revisions"] += 1
             elif record["record"] == "moved":
                 state[aid].update(host=record["host"], path=record["path"])

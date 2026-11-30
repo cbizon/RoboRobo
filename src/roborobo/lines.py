@@ -120,7 +120,10 @@ def finish(program: Program, line: str) -> str | None:
         if dirty(program.repo):
             return f"the program's clone has uncommitted changes: {'; '.join(dirty(program.repo)[:5])}"
         before = git(program.repo, "rev-parse", "HEAD").strip()
-        out = git(program.repo, "merge", "-q", "--no-edit", branch(line), check=False)
+        # Always a merge commit, never a fast-forward: main's own history then
+        # holds the line's run as one step, whatever the run did on the way
+        # (records.append_only reads main's first-parent history).
+        out = git(program.repo, "merge", "-q", "--no-ff", "--no-edit", branch(line), check=False)
         if dirty(program.repo):
             git(program.repo, "merge", "--abort", check=False)
             return f"merging {branch(line)} into {main_branch(program)} conflicts ({out.strip()[:200]})"

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://renci.org/research-programs/schemas/artifact.schema.json",
   "title": "Artifact record (ledger/artifacts.jsonl)",
-  "description": "A data folder: what runs produced, where it lives, where it came from, and when it was destroyed. `created` starts an artifact; `updated` records a new manifest after its files changed; `moved` records its new host and path after its files were copied there and verified against the manifest; `deleted` ends it. Each manifest (ledger/manifests/<id>-<n>.tsv) lists every file as sha256, bytes and path relative to the artifact's folder.",
+  "description": "A data folder: what runs produced, where it lives, where it came from, and when it was destroyed. `created` starts an artifact; `updated` records a new manifest after its files changed, and may correct the experiment and line the data belongs to; `moved` records its new host and path after its files were copied there and verified against the manifest; `deleted` ends it. Each manifest (ledger/manifests/<id>-<n>.tsv) lists every file as sha256, bytes and path relative to the artifact's folder.",
   "type": "object",
   "required": ["record", "artifact_id", "at", "by"],
   "properties": {
