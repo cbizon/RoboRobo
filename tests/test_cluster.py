@@ -8,8 +8,10 @@ reports that. Everything but Slurm itself is real.
 
 import json
 import os
+import fcntl
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -180,6 +182,59 @@ def test_submit_then_collect(program, slurm, capsys):
 
     assert run("jobs", "--repo", program) == 0
     assert "no jobs in flight" in capsys.readouterr().out
+
+
+def test_a_line_records_only_its_own_jobs(program, capsys):
+    """Lines share the job files but not a branch: a job recorded in two
+    worktrees gets two artifacts and two job records, which conflict when the
+    lines merge (sequel, Nov 29)."""
+    with (program / "ledger" / "experiments.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(REGISTRATION | {"experiment_id": "E0002",
+                                                "line_id": "L0002"}) + "\n")
+    git(program, "commit", "-qam", "register E0002")
+    for experiment in ("E0001", "E0002"):
+        assert run("submit", "--repo", program, "--host", "hatteras", "--experiment",
+                   experiment, "--", "bash", "sim.sh", "7") == 0
+    line = program.parent / "demo.L0002"
+    git(program, "worktree", "add", "-q", "-b", "line/L0002", str(line))
+    capsys.readouterr()
+
+    assert run("jobs", "--repo", line) == 0
+    out = capsys.readouterr().out
+    assert "ended   hatteras 1002 E0002 COMPLETED" in out and "1001" not in out
+    assert "1 job(s) of other lines not looked at" in out
+    assert (line / "evidence/E0002/hatteras-1002.json").exists()
+    assert not (line / "evidence/E0001").exists()
+    assert len((line / "ledger/artifacts.jsonl").read_text().splitlines()) == 1
+
+    assert run("jobs", "--repo", program) == 0   # the program's clone records the rest
+    out = capsys.readouterr().out
+    assert "ended   hatteras 1001 E0001 COMPLETED" in out and "1002" not in out
+    assert not (program / "evidence/E0002").exists()
+    assert len((program / "ledger/artifacts.jsonl").read_text().splitlines()) == 1
+
+    assert run("jobs", "--repo", line) == 0
+    assert capsys.readouterr().out == "no jobs in flight\n"
+
+
+def test_one_collection_at_a_time(program):
+    """A second ``program jobs`` waits for the first, then finds its job
+    already recorded."""
+    assert run("submit", "--repo", program, "--host", "hatteras", "--experiment", "E0001",
+               "--", "bash", "sim.sh", "7") == 0
+    prog = config.load(program)
+    reports = []
+    waiting = threading.Thread(target=lambda: reports.append(cluster.refresh(prog)))
+    with (cluster.jobs_dir(prog) / ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        waiting.start()
+        waiting.join(timeout=1)
+        assert waiting.is_alive() and not reports
+        first = cluster.collect(prog)   # the collection that holds the lock
+    waiting.join(timeout=60)
+    assert [job["job_id"] for job in first.ended] == ["1001"]
+    assert reports[0].ended == [] and reports[0].active == []
+    assert len((program / "ledger" / "artifacts.jsonl").read_text().splitlines()) == 1
 
 
 def test_failed_job_is_reported_and_its_log_fetched(program, capsys):

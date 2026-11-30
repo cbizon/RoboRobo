@@ -31,10 +31,19 @@ manifest of every file, the code commits and the inputs. Anything else is
 looked at with ``program fetch``, which copies into ``tmp/fetch/``. Every
 failure (a job that failed, timed out, ran out of memory or vanished) is
 reported and makes the command exit non-zero. Nothing is retried on its own.
+
+An ended job is recorded once. Under the service each line runs in its own
+worktree, on its own branch, and all of them share ``<data_dir>/jobs/``. So
+``program jobs`` in a line's worktree looks only at that line's jobs: another
+line's job is recorded by that line's own run, or by the service in the
+program's clone, which records every job. And one ``program jobs`` at a time
+reads and updates the job files (a lock in ``jobs/``); two at once would each
+find the same job unrecorded and give it two artifacts and two job records.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import posixpath
@@ -42,6 +51,7 @@ import re
 import shlex
 import subprocess
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -273,6 +283,24 @@ def load_jobs(program: Program) -> list[dict]:
                   key=lambda job: job["submitted_at"])
 
 
+@contextmanager
+def collecting(program: Program):
+    """Hold the lock on the program's job files: one collection at a time."""
+    with (jobs_dir(program) / ".lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
+        yield
+
+
+LINE_BRANCH = re.compile(r"line/(L\d{4})")
+
+
+def own_line(program: Program) -> str | None:
+    """The line whose worktree this is (branch ``line/<line>``, see
+    roborobo.lines), or None in the program's own clone."""
+    found = LINE_BRANCH.fullmatch(git(program.repo, "rev-parse", "--abbrev-ref", "HEAD").strip())
+    return found[1] if found else None
+
+
 def now() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
 
@@ -468,6 +496,8 @@ class Report:
     active: list[dict] = field(default_factory=list)
     ended: list[dict] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    line: str | None = None   # the line whose worktree this is, if one
+    left: int = 0             # other lines' jobs not yet recorded, left to them
 
 
 def finish(program: Program, h: Host, job: dict, report: Report,
@@ -491,9 +521,21 @@ def finish(program: Program, h: Host, job: dict, report: Report,
 
 def refresh(program: Program) -> Report:
     """Ask each host about its unfinished jobs, mirror their small files, and
-    record the ones that ended as artifacts."""
-    report = Report()
+    record the ones that ended as artifacts. In a line's worktree, only that
+    line's jobs."""
+    if not jobs_dir(program).exists():
+        return Report()
+    with collecting(program):
+        return collect(program)
+
+
+def collect(program: Program) -> Report:
+    report = Report(line=own_line(program))
     jobs = load_jobs(program)
+    if report.line:
+        mine = [j for j in jobs if j.get("line_id") == report.line]
+        report.left = sum(1 for j in jobs if j not in mine and not j.get("artifact_id"))
+        jobs = mine
     open_jobs = [j for j in jobs if not j.get("ended_at")]
     # Jobs that ended before artifacts existed get theirs now.
     for job in [j for j in jobs if j.get("ended_at") and not j.get("artifact_id")]:
@@ -556,6 +598,9 @@ def describe(report: Report) -> str:
                      f"{job['state']} {job.get('elapsed', '')}{where}")
     if not lines:
         lines.append("no jobs in flight")
+    if report.left:
+        lines.append(f"{report.left} job(s) of other lines not looked at: here only "
+                     f"{report.line}'s jobs are recorded, the others by their own lines")
     if report.problems:
         lines.append(f"\n{len(report.problems)} problem(s):")
         lines += [f"  - {p}" for p in report.problems]
