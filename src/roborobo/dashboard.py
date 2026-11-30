@@ -6,10 +6,14 @@ and serves the folder over HTTP. The pages are built from the records and
 the service's database; no prose is written here.
 
 The home page is a list and nothing is answered on it: per program, anything
-wrong with the program as a whole (paused, failed jobs), then its lines
-grouped by state: stopped, waiting on the scientist, running, queued, idle,
-with the paused, closed and dropped ones folded away. Each row says what
-the line is for and what happens next.
+wrong with the program as a whole (paused, failed jobs); then who is in
+which state (stopped, waiting on the scientist, running, queued, idle),
+each a link to its row; then every line once, each followed by its
+branches indented under it, so a line that gathers others' results shows
+as their parent. Paused, closed and dropped lines are behind a toggle.
+Each row says what the line is for and what happens next. A line's page
+names its parent under the title and lists its branches, with each one's
+state, near the top.
 
 Each line has a page (``<program>/lines/<line>.html``) meant to be read top
 to bottom: its state in a sentence; what it is for (the agent's ``purpose``,
@@ -122,10 +126,12 @@ form.act input[name=title], form.act input[name=name], form.act input[name=pin_t
 .said { position: sticky; top: 8px; z-index: 2; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); }
 .row { background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
   padding: 10px 14px; margin: 6px 0; }
+.tally p { margin: 3px 0; } .tally a { white-space: nowrap; }
+.row:target { outline: 2px solid var(--accent); }
 .row-head a { text-decoration: none; font-size: 1.02rem; } .row-head .state { margin-left: 6px; }
 .row-now { font-weight: 600; margin-top: 2px; } .row-what { margin-top: 4px; }
 .row-facts { margin-top: 4px; }
-details.inactive { margin-top: 20px; } details.inactive .row { opacity: .8; }
+.row.inactive { opacity: .8; }
 .now { font-size: 1.05rem; font-weight: 600; }
 blockquote { margin: 8px 0; padding: 4px 14px; border-left: 3px solid var(--line); }
 .who { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em;
@@ -168,9 +174,19 @@ def signature(line: dict, summary: str | None, review: str | None) -> str:
 # was seen is kept in the browser only (localStorage); without it, nothing is
 # marked and the page reads the same.
 MARK_NEW = """<script>
+document.querySelectorAll(".show-inactive").forEach(function (box) {
+  var rows = box.closest("label").nextElementSibling.querySelectorAll(".row.inactive");
+  function apply() { rows.forEach(function (row) { row.hidden = !box.checked; }); }
+  try { box.checked = localStorage.getItem("roborobo:show-inactive") === "1"; } catch (e) {}
+  apply();
+  box.addEventListener("change", function () {
+    try { localStorage.setItem("roborobo:show-inactive", box.checked ? "1" : "0"); } catch (e) {}
+    apply();
+  });
+});
 try {
   document.querySelectorAll(".row[data-line]").forEach(function (row) {
-    if (!row.closest("details.inactive") &&
+    if (!row.classList.contains("inactive") &&
         localStorage.getItem("roborobo:" + row.dataset.line) !== row.dataset.sig) {
       row.querySelector(".new").hidden = false;
     }
@@ -995,7 +1011,19 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
         out += ["<div class=needs>"] + [f"<div class='card bad'>{text}</div>" for text in trouble] \
             + ["</div>"]
 
-    rows: dict[str, list[str]] = {}
+    INACTIVE = ("paused", "closed", "dropped")
+    order = mapview.tree_order(lines)  # each line followed by its branches
+
+    def indent(lid: str) -> int:
+        """How far in a row sits: one step per ancestor that is itself shown."""
+        steps, parent = 0, lines[lid].get("parent")
+        while parent in lines:
+            steps += lines[parent].get("status", "active") not in INACTIVE
+            parent = lines[parent].get("parent")
+        return steps
+
+    rows: dict[str, str] = {}
+    keys: dict[str, str] = {}
     for lid, line in sorted(lines.items()):
         session, review = sessions.get(lid), reviews.get(lid)
         jobs = [j for j in open_jobs if j.get("line_id") == lid]
@@ -1018,23 +1046,45 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
                          f"{esc(when(heard, program.timezone))}</span>")
         sig = signature(line, session[0] if session else None, review[0] if review else None)
         href = f"{esc(program.name)}/lines/{esc(lid)}.html"
-        rows.setdefault(key, []).append(
-            f"<div class='row' data-line='{esc(program.name)}/{esc(lid)}' data-sig='{sig}'>"
+        keys[lid] = key
+        parent = line.get("parent") if line.get("parent") in lines else None
+        branches = [o for o, other in lines.items() if other.get("parent") == lid
+                    and other.get("status", "active") not in INACTIVE]
+        family = []
+        if parent:
+            family.append(f"branch of <a href='{esc(program.name)}/lines/{esc(parent)}.html'>"
+                          f"{esc(parent)} {esc(lines[parent].get('name', ''))}</a>")
+        if branches:
+            family.append(f"{plural(len(branches), 'branch').replace('branchs', 'branches')} below")
+        hidden = " inactive' hidden" if key in INACTIVE else "'"
+        rows[lid] = (
+            f"<div id='{esc(lid)}' class='row{hidden} style='margin-left:{indent(lid) * 28}px' "
+            f"data-line='{esc(program.name)}/{esc(lid)}' data-sig='{sig}'>"
             f"<div class=row-head><a href='{href}'><b>{esc(lid)}</b> · {esc(line.get('name', ''))}"
             f"</a><span class=new hidden>new</span> <span class='state state-{esc(key)}'>"
-            f"{esc(label)}</span>{jobs_badge(key, jobs)}</div>"
+            f"{esc(label)}</span>{jobs_badge(key, jobs)}"
+            + (f" <span class=meta>{' · '.join(family)}</span>" if family else "") + "</div>"
             + (f"<div class=row-now>{m(detail[:1].upper() + detail[1:])}</div>" if detail else "")
             + f"<div class=row-what>{m(mapview.short(what, 260))}</div>"
             + (f"<div class='meta row-facts'>{' · '.join(facts)}</div>" if facts else "")
             + "</div><!--/row-->")
-    for keys, heading in GROUPS:
-        group = [row for key in keys for row in rows.get(key, [])]
+    # First, who is in which state, each a link down to its row; then every
+    # line once, each followed by its branches, indented under it.
+    out.append("<div class=tally>")
+    for wanted, heading in GROUPS:
+        group = [lid for lid in sorted(lines) if keys[lid] in wanted]
         if group:
-            out += [f"<h3>{esc(heading)} ({len(group)})</h3>", *group]
-    rest = [row for key in ("paused", "closed", "dropped") for row in rows.get(key, [])]
-    if rest:
-        out += [f"<details class=inactive><summary>Show the {len(rest)} paused, closed and "
-                "dropped lines</summary>", *rest, "</details>"]
+            out.append(f"<p><b>{esc(heading)} ({len(group)}):</b> " + ", ".join(
+                f"<a href='#{esc(lid)}'>{esc(lid)} {esc(lines[lid].get('name', ''))}</a>"
+                for lid in group) + "</p>")
+    out.append("</div>")
+    rest = sum(1 for lid in lines if keys[lid] in INACTIVE)
+    if lines:
+        out.append("<h3>Lines, each with its branches under it</h3>")
+    if rest:  # directly before the rows: the page's script finds them from here
+        out.append(f"<label class=meta><input type=checkbox class=show-inactive> Show the "
+                   f"{rest} paused, closed and dropped lines</label>")
+    out.append("<div class=tree>" + "\n".join(rows[line["id"]] for line in order) + "</div>")
     if not lines:
         out.append("<p class=none>No lines yet.</p>")
     out.append(MARK_NEW)
@@ -1099,7 +1149,7 @@ def run_story(program: Program, m: Marks, rel: str, doc: dict, review: tuple[str
 def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
               summaries: list[tuple[str, dict]], reviews: list[tuple[str, dict]],
               notes: list[str], lines: dict[str, dict] | None = None,
-              m: Marks | None = None) -> str:
+              m: Marks | None = None, states: dict[str, tuple[str, str, str]] | None = None) -> str:
     """One line, read top to bottom: its state in a sentence, what it is for,
     where it stands, its latest run with the checker's view, the scientist's
     turn, then earlier runs. A bar at the foot of the window says what will run and holds Start.
@@ -1130,6 +1180,10 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                    f"<code>program serve --resume {esc(program.name)}:{esc(lid)}</code>"
                    + form(program, "resume", f"Resume {lid}", lid) + "</div></div>")
 
+    parent = line.get("parent") if line.get("parent") in lines else None
+    if parent:
+        out.insert(3, f"<p class=meta>A branch of <a class=line href='{esc(parent)}.html'>"
+                      f"{esc(parent)} {esc(lines[parent].get('name', ''))}</a></p>")
     out.append("<h3>What this line is for</h3>")
     if line.get("purpose"):
         out.append(prose(line["purpose"], m))
@@ -1142,6 +1196,21 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         source = esc(line.get("question_source") or "the question it was opened with")
         out.append(f"<blockquote>{m(line['question'])}<br><span class=meta>{source}</span>"
                    "</blockquote>")
+    branches = [(other, lines[other]) for other in sorted(lines)
+                if lines[other].get("parent") == lid]
+    if branches:
+        out.append(f"<h3>Its branches ({len(branches)})</h3>")
+        for other, branch in branches:
+            b_key, b_label, b_detail = (states or {}).get(other) or (
+                branch.get("status", "active"), branch.get("status", "active").capitalize(), "")
+            what = branch.get("purpose") or branch.get("state") or branch.get("question") or ""
+            out.append(
+                f"<div class=row><div class=row-head><a href='{esc(other)}.html'><b>{esc(other)}"
+                f"</b> · {esc(branch.get('name', ''))}</a> <span class='state state-{esc(b_key)}'>"
+                f"{esc(b_label)}</span></div>"
+                + (f"<div class=row-now>{m(b_detail[:1].upper() + b_detail[1:])}</div>"
+                   if b_detail else "")
+                + f"<div class=row-what>{m(mapview.short(what, 220))}</div></div>")
     out += ["<h3>Where it stands</h3>",
             state_list(line, m),
             f"<p>{ahead(line, m)}</p>"]
@@ -1359,11 +1428,15 @@ def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program
     base.mkdir(parents=True, exist_ok=True)
     write_record_pages(base, program, records, m)
     (base / "terms.html").write_text(terms_page(program, terms, m))
+    open_jobs = [j for j in cluster.load_jobs(program) if not j.get("ended_at")]
+    states = {lid: line_state(conn, program, lid, line, (sessions.get(lid) or [None])[-1],
+                              [j for j in open_jobs if j.get("line_id") == lid], notes)
+              for lid, line in lines.items()}
     for lid, line in lines.items():
         target = base / "lines" / f"{lid}.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(line_page(conn, program, lid, line, sessions.get(lid, []),
-                                    reviews.get(lid, []), notes, lines, m))
+                                    reviews.get(lid, []), notes, lines, m, states))
         write_pins(base, program, lid, line, m)
         kept = [rel for rel, _ in line_documents(program, lid, line)]
         kept += [rel for rel, _ in sessions.get(lid, []) + reviews.get(lid, [])]
