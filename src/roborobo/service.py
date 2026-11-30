@@ -12,9 +12,13 @@ minutes and runs a line when there is something for it to do:
   it, as a line would).
 
 Each event is acted on once. A run is the same as a night's: the worker,
-then the checker on what it produced, one line at a time per program, so
-records still commit on ``main``. Limits in ``program.toml`` (``[service]``)
-cap runs per line per day and set the least gap between them.
+then the checker on what it produced, in the line's own worktree; the
+service merges a clean run into ``main``. Runs go on in the background, up
+to ``max_parallel_lines`` at once, and the service keeps looking while
+they do: a line starts as soon as a slot is free, ended jobs are collected
+and the scientist's pushes are merged, whatever else is running. Limits in
+``program.toml`` (``[service]``) cap runs per line per day and set the
+least gap between them.
 
 Before looking for events the service brings its clone up to date with the
 remote (merging what the scientist pushed: instructions, approvals) and
@@ -43,7 +47,7 @@ import subprocess
 import sys
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -345,9 +349,11 @@ class Due:
     events: list[sqlite3.Row]
 
 
-def due(conn, program: Program, at: datetime) -> tuple[list[Due], list[str]]:
+def due(conn, program: Program, at: datetime,
+        busy: frozenset[str] = frozenset()) -> tuple[list[Due], list[str]]:
     """Lines with pending events that may run now, oldest event first, and
-    notes on the ones that must wait."""
+    notes on the ones that must wait. A line in ``busy`` has a run in
+    progress: its new events keep until that run ends."""
     hold = conn.execute("SELECT until, reason FROM holds WHERE program = ?",
                         (program.name,)).fetchone()
     if hold:
@@ -370,6 +376,8 @@ def due(conn, program: Program, at: datetime) -> tuple[list[Due], list[str]]:
         by_line.setdefault(event["line"], []).append(event)
     ready, waiting = [], []
     for line, events in by_line.items():
+        if line in busy:
+            continue
         if line not in active:
             conn.execute("UPDATE events SET status = 'dropped' WHERE program = ? AND line = ? "
                          "AND status = 'pending'", (program.name, line))
@@ -564,12 +572,13 @@ def usage_limit(program: Program, started: Started) -> datetime | None:
     return reset if reset > there else reset + timedelta(days=1)
 
 
-def merge_unmerged(conn, program: Program) -> list[str]:
+def merge_unmerged(conn, program: Program, busy: frozenset[str] = frozenset()) -> list[str]:
     """Merge finished work left on a line's branch into main: a run whose line
     was paused after it, or one the service was stopped during the merge of.
-    Paused lines wait for their resume."""
+    Paused lines wait for their resume, and a line with a run in progress
+    (``busy``) is left alone: what is on its branch is half-done."""
     held = {r["line"] for r in conn.execute("SELECT line FROM paused_lines WHERE program = ?",
-                                            (program.name,))}
+                                            (program.name,))} | busy
     notes = []
     for line in lines.unmerged(program):
         if line in held:
@@ -621,59 +630,103 @@ def resume(conn, name: str) -> bool:
 
 # --- one look at a program, and the loop ---------------------------------------
 
-def look(conn, program: Program, at: datetime | None = None) -> list[str]:
-    """Sync, collect events, and run every line that is due. Returns notes."""
+# Runs in progress, by (program, line): the run and the thread's result. Only
+# the service's own loop adds to or takes from it.
+POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix="run")
+IN_FLIGHT: dict[tuple[str, str], tuple[Started, Future]] = {}
+
+
+def in_flight(program: Program) -> dict[str, tuple[Started, Future]]:
+    return {line: run for (name, line), run in IN_FLIGHT.items() if name == program.name}
+
+
+def harvest(conn, program: Program) -> list[str]:
+    """Record every run that has finished: merge it into main and push, one at
+    a time. Returns notes."""
+    notes = []
+    for line, (started, future) in in_flight(program).items():
+        if not future.done():
+            continue
+        del IN_FLIGHT[(program.name, line)]
+        result, go_on = future.result()
+        with lines.MERGE_LOCK:
+            notes += end(conn, program, started, result, go_on)
+            reason = sync(program)
+        if reason:
+            pause(conn, program, reason)
+            return notes + [f"paused: {reason}"]
+    return notes
+
+
+def look(conn, program: Program, at: datetime | None = None, wait: bool = True,
+         start: bool = True) -> list[str]:
+    """One look: record the runs that have finished, sync, collect events, and
+    start every line that is due while a slot is free. Returns notes.
+
+    Runs go on in the background, each in its own worktree. With ``wait`` the
+    look stays until every run of the program has ended (one pass, as a test
+    or ``--once`` wants); without it the look returns at once, and the next
+    one, which a finishing run asks for, picks the run up. So a long run
+    holds nothing else back: other lines start, jobs are collected and the
+    scientist's pushes are merged meanwhile. ``start`` false starts nothing
+    new (the service is about to restart for an update)."""
     at = at or now_utc()
+    notes = harvest(conn, program)
     paused = conn.execute("SELECT reason FROM paused WHERE program = ?",
                           (program.name,)).fetchone()
     if paused:
-        return [f"paused: {paused['reason']} (resume with `program serve --resume "
-                f"{program.name}`)"]
-    with lines.MERGE_LOCK:  # dashboard actions commit to this clone too
+        return notes + [f"paused: {paused['reason']} (resume with `program serve --resume "
+                        f"{program.name}`)"]
+    busy = frozenset(in_flight(program))
+    with lines.MERGE_LOCK:  # dashboard actions and finishing runs commit to this clone too
         reason = sync(program)
         if reason:
             pause(conn, program, reason)
-            return [f"paused: {reason}"]
+            return notes + [f"paused: {reason}"]
         synced = sync_template(program)
         try:
-            notes = collect(conn, program, today(program, at))
+            notes += collect(conn, program, today(program, at))
         except ValueError as error:  # reviews or the ledger don't validate
             pause(conn, program, str(error))
-            return [f"paused: {error}"]
+            return notes + [f"paused: {error}"]
         if synced:
             notes.insert(0, "synced from RoboRobo: " + ", ".join(synced))
-        notes += merge_unmerged(conn, program)
+        notes += merge_unmerged(conn, program, busy)
         reason = sync(program)  # push the job records collect committed, and merges
         if reason:
             pause(conn, program, reason)
             return notes + [f"paused: {reason}"]
     try:
-        ready, waiting = due(conn, program, at)
+        ready, waiting = due(conn, program, at, busy)
     except ValueError as error:  # the ledger doesn't validate
         pause(conn, program, str(error))
         return notes + [f"paused: {error}"]
     notes += [f"waiting: {w}" for w in waiting]
-    batch = []
-    for item in ready[:max(1, int(program.service["max_parallel_lines"]))]:
-        started = begin(conn, program, item, now_utc())
+    slots = max(1, int(program.service["max_parallel_lines"])) - len(busy)
+    if ready and not start:
+        notes.append(f"waiting: {len(ready)} line(s) are due, but RoboRobo has an update; no "
+                     f"new runs start until the {len(busy)} in progress finish and the service "
+                     "has restarted")
+    elif len(ready) > max(0, slots):
+        notes += [f"waiting: {item.line} waits for a free slot: "
+                  f"{program.service['max_parallel_lines']} line(s) may run at once "
+                  "(max_parallel_lines) and that many are running" for item in ready[max(0, slots):]]
+    for item in ready[:max(0, slots)] if start else []:
+        with lines.MERGE_LOCK:  # other lines' runs are merging main into their worktrees
+            started = begin(conn, program, item, now_utc())
         if isinstance(started, str):
             pause_line(conn, program, item.line, started)
             notes.append(f"paused {item.line}: {started}")
-        else:
-            batch.append(started)
-    # The runs go at once, each in its own worktree; recording, merging into main
-    # and pushing happen here, one run at a time.
-    with ThreadPoolExecutor(max_workers=max(1, len(batch))) as pool:
-        futures = [(started, pool.submit(work, program, started)) for started in batch]
-        for started, future in futures:
-            result, go_on = future.result()
-            with lines.MERGE_LOCK:
-                notes += end(conn, program, started, result, go_on)
-                reason = sync(program)
-            if reason:
-                pause(conn, program, reason)
-                notes.append(f"paused: {reason}")
-                return notes
+            continue
+        future = POOL.submit(work, program, started)
+        IN_FLIGHT[(program.name, item.line)] = (started, future)
+        future.add_done_callback(lambda _: actions.WAKE.set())  # look again as it ends
+    if wait:
+        for _, future in list(in_flight(program).values()):
+            future.exception()  # until it ends; harvest raises what it raised
+        notes += harvest(conn, program)
+    else:
+        notes += [f"running: {started.stem}" for started, _ in in_flight(program).values()]
     return notes
 
 
@@ -721,11 +774,14 @@ def serve(repos: list[Path], state: Path, poll_minutes: float, once: bool = Fals
         print(f"dashboard on http://{dashboard_host}:{dashboard_port}/", flush=True)
     while True:
         looks, errors, programs = {}, {}, []
+        # An update waits for the runs in progress, and nothing new starts
+        # meanwhile, or with lines always running it would never get its turn.
+        behind = bool(os.environ.get("ROBOROBO_SELF_UPDATE")) and not once and roborobo_behind()
         for repo in repos:
             try:
                 program = config.load(repo)
                 programs.append(program)
-                looks[program.name] = look(conn, program)
+                looks[program.name] = look(conn, program, wait=once, start=not behind)
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 # git, ssh or rsync failed (a host or the remote unreachable): shown in
                 # the status and on the dashboard, and tried again at the next look.
@@ -741,8 +797,8 @@ def serve(repos: list[Path], state: Path, poll_minutes: float, once: bool = Fals
                 print(f"{now_utc():%Y-%m-%d %H:%M} {name}: {note}", flush=True)
         if once:
             return
-        if os.environ.get("ROBOROBO_SELF_UPDATE") and roborobo_behind():
-            # No run is in progress here. Exit so the pod restarts: its entrypoint
+        if behind and not IN_FLIGHT:
+            # No run is in progress. Exit so the pod restarts: its entrypoint
             # updates RoboRobo, and the next look syncs each program's rendered files.
             print("RoboRobo has changed on its remote; restarting to update", flush=True)
             sys.exit(0)

@@ -57,6 +57,18 @@ else:
                                 "falsified_if": "The drift stays with the heater off.",
                                 "cost_estimate": {"cpu_hours": 1}}) + "\n")
         subprocess.run(["git", "add", "ledger/experiments.jsonl"], check=True)
+    if mode == "gate":  # commit half the work, then wait to be let go
+        with open(f"wip-{lid}.txt", "w") as f:
+            f.write("half-done\n")
+        subprocess.run(["git", "add", f"wip-{lid}.txt"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", f"{lid} half-done"], check=True)
+        import time
+        for _ in range(600):
+            if os.path.exists(os.environ["STAND_IN_GATE"] + "." + lid):
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("never let go")
     if mode == "same-file":  # two lines writing the same new file differently
         with open("method.md", "w") as f:
             f.write(f"# Method\n\nHow it is done, as {lid} sees it.\n")
