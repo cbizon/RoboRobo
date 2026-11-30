@@ -9,7 +9,7 @@ import pytest
 from test_agent_pods import post
 from test_service import commit, conn, git, instruct, isolated_git, look, program, run, runs, served  # noqa: F401
 
-from roborobo import config, lines, records, service_api
+from roborobo import config, lines, records, service, service_api
 from roborobo.checks import check_program
 from roborobo.render import template_drift
 
@@ -120,3 +120,75 @@ def test_a_run_cannot_send_commands_for_another_lines_folder(parallel):
     finally:
         service_api.ACTIVE.remove("token-one")
         server.shutdown()
+
+
+def test_a_long_run_holds_nothing_else_back(parallel, tmp_path, monkeypatch):
+    """Chris, Nov 30: "so I need to let all runs finish before starting any new
+    ones". A line starts while another runs; what is pushed meanwhile is
+    merged; each run is merged as it ends; half-done work isn't touched."""
+    db = conn(tmp_path)
+    look(parallel, db)
+    prog = config.load(parallel)
+    gate = tmp_path / "gate"
+    monkeypatch.setenv("STAND_IN_MODE", "gate")
+    monkeypatch.setenv("STAND_IN_GATE", str(gate))
+
+    def glance(**how):
+        return service.look(db, config.load(parallel), wait=False, **how)
+
+    def let_go(lid):
+        (tmp_path / f"gate.{lid}").write_text("")
+        service.IN_FLIGHT[("demo", lid)][1].result(timeout=60)
+
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n")
+    notes = glance()
+    (running,) = runs(db)
+    assert running["line"] == "L0001" and running["ended"] is None
+    assert any(n.startswith("running: ") and "L0001" in n for n in notes)
+    while not (parallel.parent / "demo.L0001" / "wip-L0001.txt").exists():
+        pass  # the run has committed half its work on its branch
+
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n\n## L0003 Fan\n\n1. Does the fan matter?\n")
+    notes = glance()  # the second line starts while the first runs
+    assert sorted(r["line"] for r in runs(db)) == ["L0001", "L0003"]
+    assert not any("merged L0001" in n for n in notes)
+    assert not (parallel / "wip-L0001.txt").exists()  # the half-done branch was left alone
+    assert len([r for r in runs(db) if r["line"] == "L0001"]) == 1  # its new section waits
+
+    let_go("L0003")
+    notes = glance()  # the run that ended is merged; the other goes on
+    assert any("ran " in n and "L0003" in n for n in notes)
+    assert (parallel / "wip-L0003.txt").exists() and not (parallel / "wip-L0001.txt").exists()
+    assert git(parallel, "rev-parse", "HEAD") == git(parallel, "rev-parse", "origin/main")
+    assert [r["line"] for r in runs(db) if r["ended"] is None] == ["L0001"]
+
+    notes = glance(start=False)  # an update is waiting: nothing new starts
+    let_go("L0001")
+    monkeypatch.setenv("STAND_IN_MODE", "note")
+    notes = look(parallel, db)  # merged, and its changed section now runs, to the end
+    assert (parallel / "wip-L0001.txt").exists()
+    assert all(r["ended"] for r in runs(db)) and not service.IN_FLIGHT
+    assert len([r for r in runs(db) if r["line"] == "L0001"]) == 2
+    assert check_program(prog)[0] == []
+    assert git(parallel, "rev-parse", "HEAD") == git(parallel, "rev-parse", "origin/main")
+
+
+def test_a_full_house_says_so(served, tmp_path, monkeypatch):
+    """One slot (the default here): the second line waits and the page says why."""
+    db = conn(tmp_path)
+    look(served, db)
+    monkeypatch.setenv("STAND_IN_MODE", "gate")
+    monkeypatch.setenv("STAND_IN_GATE", str(tmp_path / "gate"))
+    instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n\n## L0003 Fan\n\n1. Does the fan matter?\n")
+    notes = service.look(db, config.load(served), wait=False)
+    assert len(runs(db)) == 1
+    notes = service.look(db, config.load(served), wait=False)
+    assert len(runs(db)) == 1
+    assert any(n.startswith("waiting: L0003 waits for a free slot: 1 line(s) may run at once") for n in notes)
+    (tmp_path / "gate.L0001").write_text("")
+    (tmp_path / "gate.L0003").write_text("")
+    look(served, db)  # the first ends and is merged
+    look(served, db)  # the second runs
+    assert sorted(r["line"] for r in runs(db)) == ["L0001", "L0003"]
+    assert all(r["ended"] for r in runs(db)) and not service.IN_FLIGHT
+

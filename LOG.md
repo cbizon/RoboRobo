@@ -36,6 +36,22 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-30 (a long run holds nothing else back)
+
+Chris: "so I need to let all runs finish before starting any new ones".
+He did: the service started lines in a batch and did nothing else until
+the whole batch had ended, so one long run held up every Start, every
+ended job, every push and every update.
+
+- Runs go on in the background. Each look records the runs that have
+  finished (merging each into main as it ends), syncs, collects events,
+  and starts a line into any free slot; a finishing run asks for a look.
+- A line with a run in progress keeps its new events until that run ends,
+  and its half-done branch is not merged.
+- An update of RoboRobo waits for the runs in progress and starts nothing
+  new meanwhile, so it always gets its turn.
+- A line that is due but has no slot says so.
+
 ## 2026-11-30 (waiting on you, with jobs running)
 
 - A line with open questions and jobs computing read only "Waiting on
