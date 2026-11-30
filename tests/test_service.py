@@ -373,8 +373,8 @@ def test_the_dashboard_shows_what_needs_you_and_each_line(served, tmp_path):
     look(served, db)
     page = dashboard_page(served, tmp_path, db)
     assert "<form" not in page and "<textarea" not in page  # a list: nothing is answered here
-    waiting = page.split("<h3>Waiting on you (1)</h3>")[1].split("<h3>")[0]
-    assert "<b>L0002</b> · Spare heater</a>" in waiting and "Proposed by the agent" in waiting
+    assert "<p><b>Waiting on you (1):</b> <a href='#L0002'>L0002 Spare heater</a></p>" in page
+    assert "<b>L0002</b> · Spare heater</a>" in page and "Proposed by the agent" in row(page, "L0002")
     assert "<a href='demo/lines/L0001.html'><b>L0001</b> · Heater</a><span class=new hidden>new</span>" in page
     assert "<a href='demo/lines/L0003.html'><b>L0003</b> · Fan</a><span class=new hidden>new</span>" in page
     assert f"Last run {day}: checker" in row(page, "L0001") and "no claims" in row(page, "L0001")
@@ -397,7 +397,7 @@ def test_the_dashboard_shows_a_pause_with_how_to_resume(served, tmp_path, monkey
     look(served, db)
     page = dashboard_page(served, tmp_path, db, ["job problem: E0001 job 7 ended FAILED"])
     assert "Stopped: needs fixing" in row(page, "L0001")
-    assert "<h3>Stopped: needs fixing (1)</h3>" in page
+    assert "<b>Stopped: needs fixing (1):</b> <a href='#L0001'>L0001 Heater</a>" in page
     assert "program serve --resume demo:L0001" in line_page_of(tmp_path, "L0001")
     assert "job problem: E0001 job 7 ended FAILED" in page
 
@@ -623,14 +623,14 @@ def test_lines_changed_since_their_page_was_opened_are_marked(served, tmp_path):
     import re
     db = conn(tmp_path)
     index = dashboard_page(served, tmp_path, db)
-    row_sig = re.search(r"<div class='row' data-line='demo/L0001' data-sig='([0-9a-f]{16})'>", index).group(1)
+    row_sig = re.search(r"<div id='L0001' class='row' [^>]*data-line='demo/L0001' data-sig='([0-9a-f]{16})'>", index).group(1)
     assert "<span class=new hidden>new</span>" in index and "localStorage.getItem" in index
     line_page = (tmp_path / "state" / "dashboard" / "demo" / "lines" / "L0001.html").read_text()
     assert f'localStorage.setItem("roborobo:demo/L0001", "{row_sig}")' in line_page  # opening it marks it seen
     append(served, "lines.jsonl", line("L0001", "update", state="The heater is ruled out now."))
     commit(served, "news")
     changed = dashboard_page(served, tmp_path, db)
-    assert re.search(r"<div class='row' data-line='demo/L0001' data-sig='([0-9a-f]{16})'>", changed).group(1) != row_sig
+    assert re.search(r"<div id='L0001' class='row' [^>]*data-line='demo/L0001' data-sig='([0-9a-f]{16})'>", changed).group(1) != row_sig
 
 
 # The dashboard's actions: forms on the page, sent with the scientist's token.
@@ -841,9 +841,9 @@ def test_close_a_line_from_the_dashboard_with_why(served, tmp_path, acting):
     assert note["text"] == "Closed by Pat: The phase diagram lines have superseded it."
     assert run("check", "--repo", served) == 0
     index = (tmp_path / "state" / "dashboard" / "index.html").read_text()
-    folded = index.split("<details class=inactive>")[1]  # there, behind the toggle
-    assert "Show the 1 paused, closed and dropped lines" in folded
-    assert "data-line='demo/L0001'" in folded and ">Closed</span>" in folded
+    assert "class=show-inactive> Show the 1 paused, closed and dropped lines</label>" in index
+    assert "<div id='L0001' class='row inactive' hidden " in index  # there, behind the toggle
+    assert ">Closed</span>" in row(index, "L0001")
     page = (tmp_path / "state" / "dashboard" / "demo" / "lines" / "L0001.html").read_text()
     assert "<h3>This line is closed</h3>" in page and "<button>Reopen L0001</button>" in page
     assert "Closed by Pat: The phase diagram lines have superseded it." in page
@@ -1338,3 +1338,29 @@ def test_branch_a_new_line_from_the_dashboard(served, tmp_path, acting):
         any("lines/L0004/instruction.md" in p for p in prompts(tmp_path))
     assert "This is a new line, Lid, branching from L0001." in \
         (served / "lines" / "L0004" / "instruction.md").read_text()
+
+
+def test_branches_sit_under_their_parent(served, tmp_path):
+    """Chris, Nov 30: "is it pulling results from other lines? i.e. there is
+    some grouping going on?" A line that gathers its branches' results shows
+    as their parent, on the home page and on its own."""
+    append(served, "lines.jsonl", line("L0003", "update", parent="L0001"))
+    append(served, "lines.jsonl", line("L0004", "open", name="Lid", question="Does the lid matter?",
+                                       parent="L0003", by="human", status="active"))
+    commit(served, "a family of lines")
+    index = dashboard_page(served, tmp_path, conn(tmp_path))
+    tree = index.split("<div class=tree>")[1]
+    assert tree.index("id='L0001'") < tree.index("id='L0003'") < tree.index("id='L0004'")
+    assert "style='margin-left:0px'" in tree.split("id='L0001'")[1].split(">")[0]
+    assert "style='margin-left:28px'" in tree.split("id='L0003'")[1].split(">")[0]
+    assert "style='margin-left:56px'" in tree.split("id='L0004'")[1].split(">")[0]
+    assert "branch of <a href='demo/lines/L0001.html'>L0001 Heater</a> · 1 branch below" in row(index, "L0003")
+    assert "<b>Idle (3):</b> <a href='#L0001'>L0001 Heater</a>" in index  # who is in which state, on top
+    heater = line_page_of(tmp_path, "L0001")
+    assert "<h3>Its branches (1)</h3>" in heater
+    assert "<a href='L0003.html'><b>L0003</b> · Fan</a> <span class='state state-idle'>Idle</span>" in heater
+    assert heater.index("<h3>Its branches (1)</h3>") < heater.index("<h3>Where it stands</h3>")
+    fan = line_page_of(tmp_path, "L0003")
+    assert "A branch of <a class=line href='L0001.html'>L0001 Heater</a>" in fan
+    assert "<b>L0004</b> · Lid</a>" in fan
+

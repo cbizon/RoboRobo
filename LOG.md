@@ -45,6 +45,15 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-11-30 (branches under their parent)
+
+- Chris couldn't tell that L0013 gathers the results of five other lines:
+  the home page listed lines flat, and a line's parent and branches were
+  small print under More. The home page now lists every line once, each
+  followed by its branches indented under it, below a summary of who is in
+  which state. A line's page names its parent under the title and lists
+  its branches, with each one's state, before "Where it stands".
+
 ## 2026-11-30 (branch a new line from the dashboard)
 
 - Opening a line meant instructing its parent, waiting for that run to
