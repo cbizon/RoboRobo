@@ -616,11 +616,14 @@ def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
     if events:
         why = next((n.removeprefix("waiting: ") for n in notes
                     if n.startswith(f"waiting: {lid} ")), "starts at the service's next look")
-        return "queued", "Queued", why
+        return "queued", "Next agent run queued", why
     if open_jobs:
         hosts = ", ".join(sorted({j["host"] for j in open_jobs}))
-        return "jobs", f"Waiting on {plural(len(open_jobs), 'job')}", \
-            f"on {hosts}; the line runs again when one ends"
+        states = [str(j.get("state") or "submitted").lower() for j in open_jobs]
+        counts = ", ".join(f"{states.count(state)} {state}" for state in dict.fromkeys(states))
+        return "jobs", f"{plural(len(open_jobs), 'job')} on {hosts}", \
+            (f"{counts}, as of the service's last look. Nothing is stuck: the agent is idle "
+             "while they compute and runs again when one ends")
     return "idle", "Idle", "nothing queued; it runs when you press Start on its page"
 
 
@@ -878,7 +881,9 @@ def verdict_counts(review: dict) -> str:
 
 # Groups of the home page, in order: (state keys, heading).
 GROUPS = [(("stuck",), "Stopped: needs fixing"), (("you",), "Waiting on you"),
-          (("running",), "Running"), (("queued", "jobs"), "Queued, or waiting on jobs"),
+          (("running",), "Agent working now"),
+          (("jobs",), "Jobs computing, agent idle until one ends"),
+          (("queued",), "Next agent run queued"),
           (("idle",), "Idle")]
 
 

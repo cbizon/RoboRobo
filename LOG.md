@@ -36,6 +36,14 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   id once in parentheses; no ranges of ids, commit hashes or worktree paths
   in prose. A pinned file shows the thing as it stands, not its change log.
 
+## 2026-11-29 (what "waiting on jobs" meant)
+
+- Chris read "Waiting on 20 jobs" and "Queued" as jobs stuck in the
+  cluster's queue. They meant the opposite: the line's jobs are computing
+  and its agent is idle until one ends; "queued" was the agent's next run.
+  The states now say so: "20 jobs on hatteras: 19 running, 1 pending",
+  "Next agent run queued", and the home page groups them separately.
+
 ## 2026-11-29 (jobs that died before they started)
 
 - Eleven of sequel's one-core Hatteras jobs failed within five seconds
