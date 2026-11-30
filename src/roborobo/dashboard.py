@@ -130,6 +130,11 @@ details.inactive { margin-top: 20px; } details.inactive .row { opacity: .8; }
 blockquote { margin: 8px 0; padding: 4px 14px; border-left: 3px solid var(--line); }
 .who { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em;
   margin: 14px 0 4px; }
+ul.stands { padding-left: 22px; margin: 6px 0; } ul.stands li { margin: 5px 0; }
+ul.stands li.changed { list-style: none; margin-left: -22px; padding: 3px 8px 3px 6px;
+  border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-radius: 0 6px 6px 0; }
+ul.stands .new { margin: 0 6px 0 0; }
 .reply { border-left: 3px solid var(--line); padding: 2px 12px; margin: 8px 0; }
 .finding { border-left-color: var(--bad); } .finding p { margin: 4px 0; }
 .turn { border-left: 4px solid var(--warn); } .turn.done { border-left-color: var(--good); }
@@ -264,7 +269,7 @@ class Marks:
                 add(name, "line", f"lines/{lid}.html", f"line {lid}", exact=True)
         names = sorted(self.targets, key=len, reverse=True)
         self.pattern = re.compile(
-            r"(?<![\w/.-])(" + "|".join([re.escape(n) for n in names] + [r"[EDA]\d{4}"])
+            r"(?<![\w/.-])(" + "|".join([re.escape(n) for n in names] + [r"[EDAT]\d{4}"])
             + r")(?![\w/-]|\.\w)", re.IGNORECASE)
 
     def at(self, base: str) -> "Marks":
@@ -317,6 +322,9 @@ def record_ids(records: dict) -> dict[str, tuple[str, str, str]]:
         ids[record["decision_id"]] = (
             "dec", f"decisions/{record['decision_id']}.html",
             f"Decision ({record['status']}): {mapview.short(record['decision'], 220)}")
+    for term in records.get("terms.jsonl", []):  # a term cited by its id
+        ids[term["term_id"]] = ("term", f"terms.html#{term['term_id']}",
+                                f"{term['term']}: {term['definition']}")
     for aid, item in artifacts.fold(records.get("artifacts.jsonl", [])).items():
         gone = ", deleted" if item.get("deleted") else ""
         ids[aid] = ("art", f"artifacts/{aid}.html",
@@ -346,6 +354,62 @@ def prose(text, m: "Marks") -> str:
     the page, so a long account doesn't run together."""
     parts = [part.strip() for part in str(text or "").splitlines() if part.strip()]
     return "".join(f"<p>{m(part)}</p>" for part in parts)
+
+
+def statements(text: str) -> list[str]:
+    """A line's state as separate statements: its own lines if it was written
+    as a list, else its sentences."""
+    rows = [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", row).strip() for row in str(text or "").splitlines()]
+    rows = [row for row in rows if row]
+    if len(rows) > 1:
+        return rows
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+(?=[A-Z(\[])", " ".join(rows))
+            if part.strip()]
+
+
+SAME_RUN = 20 * 60  # state records this close together are one run's
+
+
+def state_before(line: dict) -> str | None:
+    """The line's state before its latest run wrote the current one: the
+    newest earlier state record that isn't part of the same run. None if the
+    line has only ever had one state."""
+    states = line.get("states", [])
+    if len(states) < 2:
+        return None
+    latest = datetime.fromisoformat(states[-1][0].replace("Z", "+00:00")).timestamp()
+    for at, text in reversed(states[:-1]):
+        if latest - datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() > SAME_RUN:
+            return text
+    return None
+
+
+def state_list(line: dict, m: "Marks") -> str:
+    """Where a line stands, as a list, with what its latest run added or
+    changed marked."""
+    now = statements(line.get("state", ""))
+    if not now:
+        return "<p class=none>not recorded</p>"
+    same = lambda text: " ".join(text.split()).rstrip(".").lower()  # noqa: E731
+    before = state_before(line)
+    old = {same(part) for part in statements(before)} if before is not None else None
+    items = []
+    for part in now:
+        changed = old is not None and same(part) not in old
+        items.append(f"<li class=changed><span class=new>new</span> {m(part)}</li>" if changed
+                     else f"<li>{m(part)}</li>")
+    note = ""
+    if old is not None:
+        count = sum("class=changed" in item for item in items)
+        when_said = local_date(line["states"][-1][0])
+        note = (f"<p class=meta>{plural(count, 'statement')} new or changed in the latest "
+                f"update ({esc(when_said)}), marked.</p>" if count else
+                f"<p class=meta>Nothing changed in the latest update ({esc(when_said)}).</p>")
+    return f"<ul class=stands>{''.join(items)}</ul>{note}"
+
+
+def local_date(iso: str) -> str:
+    return f"{datetime.fromisoformat(iso.replace('Z', '+00:00')):%b %-d}"
 
 
 def show_value(value, m: "Marks") -> str:
@@ -1079,7 +1143,7 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         out.append(f"<blockquote>{m(line['question'])}<br><span class=meta>{source}</span>"
                    "</blockquote>")
     out += ["<h3>Where it stands</h3>",
-            prose(line.get("state", ""), m) or "<p class=none>not recorded</p>",
+            state_list(line, m),
             f"<p>{ahead(line, m)}</p>"]
     if open_jobs:
         out.append("<p><b>Jobs running:</b> " + "; ".join(

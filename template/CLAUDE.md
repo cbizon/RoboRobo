@@ -155,6 +155,12 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
   numbered steps or pseudocode a reader could implement from, then each
   parameter with its value and what it controls. If a line plainly has such a
   thing and nothing is pinned, pin it yourself with an `update` record.
+- Write a line's `state` as a list: one short statement per line of the
+  text, each a fact someone could act on, the most important first. The
+  dashboard shows them as bullets and marks the ones your update added or
+  changed, so keep a statement that still holds word for word, change only
+  what changed, and drop what no longer matters. Don't rewrite the whole
+  state in new words each run, or everything looks new.
 - With every `update` of a line's `state`, also give `next` (what the line
   does next, or what it is waiting for: a job, an answer, another line)
   and `closes_when` (what result or decision would close the line, and
