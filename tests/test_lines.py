@@ -217,3 +217,18 @@ def test_a_run_may_correct_records_it_wrote_before_they_merge(parallel, tmp_path
     assert any(n.startswith("paused L0003") for n in notes)
     assert "Radiator" not in (parallel / "ledger" / "lines.jsonl").read_text()
 
+
+def test_a_branch_beside_a_lines_is_not_a_line(served, tmp_path):
+    """Nov 30: a run left line/L0019-submitted-1b74491; the service tried to
+    merge it as a line and crashed at every start."""
+    db = conn(tmp_path)
+    look(served, db)
+    git(served, "branch", "line/L0001-submitted-1b74491")
+    git(served, "checkout", "-q", "line/L0001-submitted-1b74491")
+    (served / "sent.txt").write_text("the code a job was sent with\n")
+    commit(served, "sent with a job")
+    git(served, "checkout", "-q", "main")
+    assert lines.unmerged(config.load(served)) == []
+    notes = look(served, db)
+    assert not any("paused" in n or "merged" in n for n in notes)
+

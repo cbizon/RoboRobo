@@ -108,6 +108,11 @@ def unmerged(program: Program) -> list[str]:
     found = []
     refs = git(program.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/line/")
     for ref in refs.split():
+        # Only a line's own branch, line/L0019. A run may make others beside it
+        # (line/L0019-submitted-1b74491, the code a job was sent with); the
+        # service took one for a line and stopped.
+        if not LINE_ID.fullmatch(ref.removeprefix("line/")):
+            continue
         if int(git(program.repo, "rev-list", "--count", f"{main}..{ref}").strip()):
             found.append(ref.removeprefix("line/"))
     return found

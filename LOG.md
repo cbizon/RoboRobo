@@ -45,6 +45,13 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-11-30 (a branch that wasn't a line)
+
+- A run left a branch named `line/L0019-submitted-1b74491`. The service
+  listed every `line/*` branch as a line with unmerged work, failed on the
+  name, and crashed at every start, leaving that run unfinished. Only
+  `line/L####` is a line's branch.
+
 ## 2026-11-30 (an experiment number used twice)
 
 - L0009 and L0020, running at once, both registered E0166; one of the
