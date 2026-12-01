@@ -484,6 +484,14 @@ class Started:
     worker: str
     checker: str
     reasons: list[str]
+    model: str | None = None
+
+
+def line_model(program: Program, line: str) -> str | None:
+    """The model the scientist set for this line, if any (main's records)."""
+    path = program.repo / "ledger" / "lines.jsonl"
+    folded = fold_lines([json.loads(row) for row in path.read_text().splitlines() if row.strip()])
+    return folded.get(line, {}).get("model") or None
 
 
 def begin(conn, program: Program, item: Due, at: datetime) -> Started | str:
@@ -504,7 +512,8 @@ def begin(conn, program: Program, item: Due, at: datetime) -> Started | str:
     conn.executemany("UPDATE events SET status = 'done', run = ? WHERE id = ?",
                      [(cur.lastrowid, e["id"]) for e in item.events])
     conn.commit()
-    return Started(item, tree, cur.lastrowid, stem, day, worker, checker, reasons)
+    return Started(item, tree, cur.lastrowid, stem, day, worker, checker, reasons,
+                   line_model(program, item.line))
 
 
 def work(program: Program, started: Started):
@@ -513,7 +522,8 @@ def work(program: Program, started: Started):
     logs = Path(program.data_dir).expanduser() / "logs" / "service" / started.day.isoformat()
     return run_line(started.tree, started.day, started.item.line, started.reasons, None, logs,
                     stem=started.stem, worker_text=started.worker, checker_text=started.checker,
-                    before_check=lambda: lines.refresh(program, started.item.line))
+                    before_check=lambda: lines.refresh(program, started.item.line),
+                    model=started.model)
 
 
 def end(conn, program: Program, started: Started, result, go_on: bool) -> list[str]:

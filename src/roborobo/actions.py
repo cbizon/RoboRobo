@@ -16,6 +16,8 @@ repository lock, then pushed:
 - ``pin``: name something the line must always keep current and show (its
   current algorithm, its phase diagram); the line makes it at its next run;
   ``unpin`` takes it off;
+- ``model``: run a line's worker on another model than the program's, or
+  put it back;
 - ``branch``: open a new line from an existing one, defined in the
   scientist's words (what it is for, what closes it, what it always shows),
   active at once, with its first instruction saved for Start;
@@ -259,6 +261,31 @@ def branch(program: Program, parent: str, name: str, purpose: str, closes_when: 
             f"else you want it to know, then press Start for its first run.")
 
 
+MODEL = re.compile(r"[a-z0-9][a-z0-9.-]{2,60}")
+
+
+def set_model(program: Program, lid: str, model: str) -> str:
+    """Set the model a line's worker runs on (empty: the program's again)."""
+    line = line_of(program, lid)
+    model = (model or "").strip()
+    if model and not MODEL.fullmatch(model):
+        raise Refused(f"{model!r} isn't a model id (for example claude-fable-5-2)")
+    if model == (line.get("model") or ""):
+        raise Refused(f"{lid} is already on {model or 'the program model'}")
+    at = now(program)
+    record = {"record": "update", "line_id": lid, "at": at.isoformat(), "by": "human",
+              "night": at.date().isoformat(), "model": model}
+    errors = schema_errors(record, "line.schema.json")
+    if errors:
+        raise Refused("that doesn't fit a line record: " + "; ".join(errors))
+    with (program.repo / "ledger" / "lines.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(record) + "\n")
+    commit(program, ["ledger/lines.jsonl"],
+           f"{lid} set to run on {model or 'the program model'} by {program.scientist}, from the dashboard")
+    return (f"{lid}'s worker runs on {model} from its next run. Its checker keeps the "
+            "program's model." if model else f"{lid} is back on the program's model.")
+
+
 def start(state: Path, program: Program, lid: str) -> str:
     """Start: everything the scientist wants to say to the line is said."""
     from roborobo import service
@@ -315,6 +342,8 @@ def perform(state: Path, repos: list[Path], form: dict[str, str]) -> str:
             said = pin(program, form.get("line", ""), form.get("title", ""), form.get("about", ""))
         elif action == "unpin":
             said = pin(program, form.get("line", ""), "", "", form.get("slug", ""), removed=True)
+        elif action == "model":
+            said = set_model(program, form.get("line", ""), form.get("model", ""))
         elif action == "branch":
             said = branch(program, form.get("line", ""), form.get("name", ""),
                           form.get("purpose", ""), form.get("closes_when", ""),

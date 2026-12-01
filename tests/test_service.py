@@ -1364,3 +1364,44 @@ def test_branches_sit_under_their_parent(served, tmp_path):
     assert "A branch of <a class=line href='L0001.html'>L0001 Heater</a>" in fan
     assert "<b>L0004</b> · Lid</a>" in fan
 
+
+
+def test_a_line_can_run_on_its_own_model(served, tmp_path, acting, monkeypatch):
+    """Chris, Dec 1: "is it possible to set the model per line? L0009 is
+    struggling and I'd like to set it to fable"."""
+    from roborobo import night
+    assert night.with_model(["claude", "-p", "--model", "claude-opus-5-5"], "claude-fable-5-2") == \
+        ["claude", "-p", "--model", "claude-fable-5-2"]
+    assert night.with_model(["claude", "-p"], "claude-fable-5-2") == ["claude", "-p", "--model", "claude-fable-5-2"]
+    assert night.with_model(["claude", "-p", "--model", "x"], None) == ["claude", "-p", "--model", "x"]
+    db = conn(tmp_path)
+    look(served, db)
+    prog = config.load(served)
+    append(served, "lines.jsonl", line("L0001", "update", model="claude-haiku-5-5", by="agent"))
+    commit(served, "a line choosing its own model")
+    assert service.line_model(prog, "L0001") is None  # doesn't count
+    code, said = acting(action="model", line="L0001", model="Fable!")
+    assert code == 403
+    code, said = acting(action="model", line="L0001", model="claude-fable-5-2")
+    assert code == 200 and "L0001's worker runs on claude-fable-5-2 from its next run" in said
+    assert service.line_model(prog, "L0001") == "claude-fable-5-2"
+    assert service.line_model(prog, "L0003") is None
+    assert run("check", "--repo", served) == 0
+    page = line_page_of(tmp_path, "L0001")
+    assert "Its worker runs on <b>claude-fable-5-2</b>" in page
+    assert "<option value='claude-fable-5-2' selected>" in page
+
+    used = []
+    real = night.run_agent
+
+    def watch(program, prompt, minutes, log, role="agent", model=None):
+        used.append((role, model))
+        return real(program, prompt, minutes, log, role, model)
+
+    monkeypatch.setattr(night, "run_agent", watch)
+    instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
+    look(served, db)
+    assert used == [("agent", "claude-fable-5-2"), ("checker", None)]  # the checker keeps its own
+    code, said = acting(action="model", line="L0001", model="")
+    assert code == 200 and "back on the program's model" in said
+    assert service.line_model(prog, "L0001") is None

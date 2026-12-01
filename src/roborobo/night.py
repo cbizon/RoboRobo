@@ -137,14 +137,24 @@ def checker_prompt(program: Program, night: date, lid: str) -> str:
             f"and follow it for sessions/{night.isoformat()}-{lid}.json.")
 
 
+def with_model(command: list[str], model: str | None) -> list[str]:
+    """The agent command on another model: its ``--model`` replaced, or one added."""
+    if not model:
+        return list(command)
+    if "--model" in command[:-1]:
+        at = command.index("--model")
+        return [*command[:at + 1], model, *command[at + 2:]]
+    return [*command, "--model", model]
+
+
 def run_agent(program: Program, prompt: str, minutes: float, log: Path,
-              role: str = "agent") -> str | None:
+              role: str = "agent", model: str | None = None) -> str | None:
     """Run the configured agent command; return what went wrong, if anything.
     ``[runs] checker`` in program.toml, if set, is the checker's command (a
     different model or harness than the worker's ``agent``). In the service
     (ROBOROBO_RUNNER=kubernetes) the run is a pod of its own, without the
     service's keys; see roborobo.kube."""
-    command = [*(program.runs.get(role) or program.runs["agent"]), prompt]
+    command = [*with_model(program.runs.get(role) or program.runs["agent"], model), prompt]
     log.parent.mkdir(parents=True, exist_ok=True)
     if os.environ.get("ROBOROBO_RUNNER") == "kubernetes":
         token = secrets.token_hex(24)
@@ -221,10 +231,12 @@ def checked(program: Program, who: str, expected: str, before_check) -> tuple[li
 def run_line(program: Program, night: date, lid: str, reasons: list[str],
              instruction: str | None, logs: Path, stem: str | None = None,
              worker_text: str | None = None, checker_text: str | None = None,
-             before_check=None) -> tuple[LineResult, bool]:
+             before_check=None, model: str | None = None) -> tuple[LineResult, bool]:
     """A line's worker run, then the checker on what it produced. The night
     runner names files by night (``sessions/<night>-<line>.json``); the
-    service passes its own ``stem`` and prompts."""
+    service passes its own ``stem`` and prompts. ``model`` is the line's own
+    model for the worker; the checker keeps its own, so a line's work is
+    never checked by a model chosen for that line."""
     result = LineResult(lid, reasons)
     began = datetime.now()
     log_name = stem or lid  # the night's logs sit in a folder per night
@@ -232,7 +244,8 @@ def run_line(program: Program, night: date, lid: str, reasons: list[str],
     summary = f"sessions/{stem}.json"
     problem = run_agent(program,
                         worker_text or worker_prompt(program, night, lid, reasons, instruction),
-                        float(program.runs["worker_minutes"]), logs / f"{log_name}-worker.log")
+                        float(program.runs["worker_minutes"]), logs / f"{log_name}-worker.log",
+                        model=model)
     if problem:
         result.problems.append(f"worker {problem}")
     problems, go_on = checked(program, "worker", summary, before_check)

@@ -59,6 +59,7 @@ from roborobo import actions, artifacts, cluster, mapview
 from roborobo.config import Program
 from roborobo.gitutil import committed_at, git, show
 from roborobo.mapview import fold_lines
+from roborobo.night import with_model
 from roborobo.records import documents, load_ledger
 
 STYLE = """
@@ -89,6 +90,7 @@ a { color: var(--accent); }
 .none { color: var(--muted); }
 form.act { display: inline-block; margin: 6px 8px 0 0; }
 form.act.wide { display: block; margin-right: 0; }
+form.act select { font: inherit; margin-right: 8px; padding: 4px; }
 form.act textarea { display: block; box-sizing: border-box; width: 100%; min-height: 80px;
   margin-bottom: 4px; font: inherit; }
 .said { background: var(--good); color: var(--surface); border-radius: 8px; padding: 10px 14px;
@@ -785,6 +787,8 @@ def render_file(path: Path, m: Marks | None = None) -> str:
 
 
 PIN_KINDS = (".md", ".txt", ".svg", ".png", ".jpg")
+# Offered on a line's page; any model id can be set in the line's record.
+MODELS = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 
 
 def pin_file(program: Program, lid: str, slug: str) -> str | None:
@@ -1175,6 +1179,9 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
            "<p class=meta><a href='../../index.html'>← all lines</a></p>",
            f"<h1>{esc(lid)} · {esc(line.get('name', ''))}</h1>",
            f"<p class=now><span class='state state-{esc(key)}'>{esc(label)}</span>{jobs_badge(key, open_jobs)} {m(detail[:1].upper() + detail[1:])}</p>"]
+    if line.get("model"):
+        out.append(f"<p class=meta>Its worker runs on <b>{esc(line['model'])}</b>, set for this "
+                   "line (change it under More).</p>")
     if key == "stuck":
         out.append("<div class=needs><div class='card bad'>Fix it in the line's worktree, then "
                    f"<code>program serve --resume {esc(program.name)}:{esc(lid)}</code>"
@@ -1357,6 +1364,18 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
              for to, button, fields in changes.get(status, [])]
     if any(forms):
         out += [f"<h3>This line is {esc(status)}</h3>", *forms]
+    usual = " ".join(with_model(program.runs["agent"], None))
+    on = line.get("model")
+    choices = "".join(
+        f"<option value='{esc(value)}'{' selected' if value == (on or '') else ''}>{esc(text)}</option>"
+        for value, text in [("", f"the program's ({usual})"), *((name, name) for name in MODELS)])
+    modelling = form(program, "model", "Set model", lid, f"<select name=model>{choices}</select>")
+    if modelling:
+        out += ["<h3>The model this line runs on</h3>",
+                f"<p class=meta>Now: {esc(on) if on else 'the program model'}. Only the worker "
+                "changes; the checker keeps the program's, so the line's work is still checked "
+                "independently. A larger model uses more of the usage limit per run.</p>",
+                modelling]
     pinning = form(program, "pin", "Pin it", lid,
                    "<input name=title required maxlength=80 placeholder='What to pin, for "
                    "example: Current algorithm (pseudocode)'>"
