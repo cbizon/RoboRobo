@@ -45,6 +45,15 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-01 (a model per line)
+
+- Chris: "is it possible to set the model per line? L0009 is struggling
+  and I'd like to set it to fable." A line can carry a `model`, which
+  replaces the `--model` of the program's agent command for that line's
+  worker. Only a record by the scientist counts, so a line can't choose
+  its own; the checker keeps the program's model, so the work is still
+  checked independently. Set from the line's page, under More.
+
 ## 2026-11-30 (branches under their parent)
 
 - Chris couldn't tell that L0013 gathers the results of five other lines:

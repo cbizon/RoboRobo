@@ -39,6 +39,8 @@ def fold_lines(records: list[dict]) -> dict[str, dict]:
                     "status", "state", "purpose", "next", "closes_when", "feeds"):
             if key in record and record["record"] != "note":
                 line[key] = record[key]
+        if "model" in record and record["by"] == "human":  # the scientist's to set
+            line["model"] = record["model"]
         if "state" in record and record["record"] != "note":
             line.setdefault("states", []).append((record["at"], record["state"]))
         for artifact in record.get("artifacts", []):
