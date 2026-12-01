@@ -45,6 +45,21 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-01 (answering a line that is running)
+
+Chris: "If there is a line with questions but that is already running, is
+it safe to answer? Will the answers get to the next run? Why is there a
+start button if the line is already running?"
+
+- A line's page was drawn once and left open: it kept offering Start, and
+  the old state, after its line had begun running. The state and the bar
+  now follow the line every twenty seconds, without touching what is being
+  typed.
+- While a line runs, its page says that what is saved goes to the next run,
+  and the bar's button is "Run again after this": the answers are taken as
+  soon as the run in progress ends, without coming back to press Start.
+- Start on a running line says so, instead of "starts within a minute".
+
 ## 2026-12-01 (saving an answer took minutes)
 
 Chris: "I type a few words, hit save answer and have to wait minutes

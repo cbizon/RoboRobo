@@ -222,8 +222,12 @@ def form(program: Program, action: str, button: str, line: str = "", fields: str
 ACT = """<script>
 // The token is asked for in the page itself (a browser may silently block a
 // pop-up question, and then the button would do nothing).
-document.querySelectorAll("form.act").forEach(function (f) {
-  f.addEventListener("submit", function (e) {
+// One listener for the page, so a form put there later (the bar is redrawn
+// as the line's state changes) works like the rest.
+document.addEventListener("submit", function (e) {
+  var f = e.target;
+  if (!f.matches || !f.matches("form.act")) return;
+  (function () {
     var t = null, button = f.querySelector("button");
     try { t = localStorage.getItem("roborobo:token"); } catch (x) {}
     var ask = f.querySelector("input.token-ask");
@@ -248,8 +252,24 @@ document.querySelectorAll("form.act").forEach(function (f) {
     f.querySelector("[name=token]").value = t;
     button.textContent = "Sending…";
     setTimeout(function () { button.disabled = true; }, 0);
-  });
+  })();
 });
+</script>"""
+
+# A line's page is left open while its line starts and ends runs. Its state
+# and its bar follow along, without touching what is being typed.
+LIVE = """<script>
+setInterval(function () {
+  fetch(location.pathname, {cache: "no-store"}).then(function (r) { return r.text(); })
+    .then(function (text) {
+      var fresh = new DOMParser().parseFromString(text, "text/html");
+      [".now", ".bar"].forEach(function (which) {
+        var mine = document.querySelector(which), theirs = fresh.querySelector(which);
+        if (mine && theirs && mine.innerHTML !== theirs.innerHTML &&
+            !mine.contains(document.activeElement)) mine.innerHTML = theirs.innerHTML;
+      });
+    }).catch(function () {});
+}, 20000);
 </script>"""
 
 
@@ -1265,6 +1285,10 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
     turn = your_turn(conn, program, lid, latest)
     acts = bool(actions.token())
     out.append("<h3 id=your-turn>Your turn</h3>")
+    if key == "running":
+        out.append("<p class=warn>This line is running now. Anything you save here is kept and "
+                   "goes to its <b>next</b> run, not the one in progress. The questions below "
+                   "are from its last finished run; the run in progress may replace them.</p>")
     if status == "proposed":
         pins = "; ".join(esc(pin["title"]) for pin in line.get("pinned", {}).values())
         defined = [("What it is for", line.get("purpose")), ("Closes when", line.get("closes_when")),
@@ -1421,7 +1445,9 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                    f"{branching}</details>")
 
     if status == "active":
-        can_start = acts and key not in ("running", "stuck") and label != "Starting"
+        can_start = acts and key != "stuck" and label != "Starting"
+        again = conn.execute("SELECT 1 FROM events WHERE program = ? AND line = ? AND kind = "
+                             "'start' AND status = 'pending'", (program.name, lid)).fetchone()
         if key == "you" or key == "idle":
             asked, answered = len(turn["questions"]), turn["answered"]
             saying = []
@@ -1434,10 +1460,18 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                 + "Nothing runs until you press Start."
         else:
             text = f"{label}: {detail}" if detail else label
+        button = f"Start {lid}"
+        if key == "running":  # what is saved now reaches the next run, not this one
+            saved = turn["answered"] + len(turn["others"])
+            text = f"Running now ({detail})." + (
+                f" {plural(saved, 'thing')} you saved will go to its next run." if saved else "")
+            text += (" It runs again as soon as this run ends." if again else
+                     " To run it again as soon as this one ends, press the button.")
+            button, can_start = f"Run {lid} again after this", can_start and not again
         out.append(f"<div class=bar><div class=bar-in><span>{esc(text)}</span>"
-                   + (form(program, "start", f"Start {lid}", lid) if can_start else "")
+                   + (form(program, "start", button, lid) if can_start else "")
                    + "</div></div>")
-    return page(f"{lid} · {line.get('name', '')}", "\n".join(out))
+    return page(f"{lid} · {line.get('name', '')}", "\n".join(out) + LIVE)
 
 
 def doc_page(program: Program, rel: str, lines_using: list[str], m: Marks | None = None) -> str:
