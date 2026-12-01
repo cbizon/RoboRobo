@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -63,15 +62,32 @@ def file_history(repo: Path) -> dict[str, list[tuple[str, int, str]]]:
     until HEAD moves. A page that asks about a hundred files must not start a
     hundred gits, each walking the history again; that took the dashboard two
     minutes to draw."""
-    known = _HEADS.get(str(repo))
-    if known and time.monotonic() - known[0] < HEAD_FRESH:
-        return _file_history(str(repo), known[1]) if known[1] else {}
-    head = git(repo, "rev-parse", "HEAD").strip() if has_head(repo) else ""
-    _HEADS[str(repo)] = (time.monotonic(), head)
+    head = head_of(repo)
     return _file_history(str(repo), head) if head else {}
 
 
-# Where HEAD was when last asked, per repository: asking git costs a process,
-# and one page asks about many files within the same moment.
-HEAD_FRESH = 2.0  # seconds
-_HEADS: dict[str, tuple[float, str]] = {}
+def head_of(repo: Path) -> str:
+    """The commit HEAD is at, read from git's own files: no process to start,
+    so it can be asked for every file on a page, and it is never stale."""
+    gitdir = repo / ".git"
+    if gitdir.is_file():  # a worktree: its .git names the real folder
+        gitdir = (repo / gitdir.read_text().removeprefix("gitdir:").strip()).resolve()
+    try:
+        head = (gitdir / "HEAD").read_text().strip()
+    except OSError:
+        return ""
+    if not head.startswith("ref:"):
+        return head
+    ref = head.removeprefix("ref:").strip()
+    common = gitdir
+    if (gitdir / "commondir").is_file():
+        common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+    for folder in (gitdir, common):
+        if (folder / ref).is_file():
+            return (folder / ref).read_text().strip()
+    packed = common / "packed-refs"
+    if packed.is_file():
+        for row in packed.read_text().splitlines():
+            if row.endswith(" " + ref):
+                return row.split(" ", 1)[0]
+    return ""  # no commit yet

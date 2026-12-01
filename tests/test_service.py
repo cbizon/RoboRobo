@@ -871,6 +871,7 @@ def test_answers_wait_for_start_then_run_together(served, tmp_path, acting):
     from roborobo import actions
     db = conn(tmp_path)
     look(served, db)
+    actions.WAKE.clear()
     code, said = acting(action="instruct", line="L0001", text="Yes, go higher.",
                         question="Should the heater go higher?")
     assert code == 200 and "Nothing starts yet" in said
@@ -1435,3 +1436,32 @@ def test_start_right_after_saving_takes_what_was_saved(served, tmp_path, acting)
     assert "said 2 thing(s) to L0001" in first
     look(served, db)
     assert len(runs(db)) == 1  # and it doesn't run a second time for them
+
+
+def test_answering_a_line_that_is_running(served, tmp_path, acting):
+    """Chris, Dec 1: "If there is a line with questions but that is already
+    running, is it safe to answer the questions? Will the answers get to the
+    next run? Why is there a start button if the line is already running?"."""
+    db = conn(tmp_path)
+    look(served, db)
+    db.execute("INSERT INTO runs (program, line, day, stem, started, reasons) VALUES "
+               "('demo', 'L0001', '2026-12-01', '2026-12-01-L0001', ?, '[]')",
+               (service.now_utc().isoformat(),))
+    db.commit()
+    acting(action="instruct", line="L0001", text="Go higher next time.")
+    page = line_page_of(tmp_path, "L0001")
+    assert "This line is running now. Anything you save here is kept and goes to its <b>next</b> run" in page
+    assert "1 thing you saved will go to its next run." in page
+    assert "<button>Run L0001 again after this</button>" in page and "<button>Start L0001</button>" not in page
+    assert "setInterval" in page  # the state and the bar follow the line while the page is open
+    code, said = acting(action="start", line="L0001")
+    assert code == 200 and said.startswith("L0001 is running now (2026-12-01-L0001). It runs again as soon as that run ends, with your 1 new instruction")
+    page = line_page_of(tmp_path, "L0001")
+    assert "It runs again as soon as this run ends." in page and "<button>Run L0001 again" not in page
+    db.execute("UPDATE runs SET ended = ?, summary = 'x' WHERE ended IS NULL", (service.now_utc().isoformat(),))
+    db.commit()
+    look(served, db)  # the run over: the line runs again, with what was saved
+    again = runs(db)[-1]
+    assert again["line"] == "L0001" and again["stem"] != "2026-12-01-L0001"
+    assert "Go higher next time." in git(served, "show", "origin/main:lines/L0001/instruction.md")
+    assert any("Your instruction is lines/L0001/instruction.md" in p for p in prompts(tmp_path))

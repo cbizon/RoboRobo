@@ -641,3 +641,20 @@ def test_missing_agent_command_stops_the_night_before_any_line(night_program, mo
     assert code == 1
     assert "the agent command 'no-such-agent-command' isn't on this PATH" in text
     assert "Not started: L0001" in text and "## L0001" not in text
+
+
+def test_head_is_read_without_git_and_matches_it(program, tmp_path):
+    """The dashboard asks where HEAD is for every file it shows."""
+    from roborobo import gitutil
+    assert gitutil.head_of(program) == git(program, "rev-parse", "HEAD").strip()
+    (program / "note.txt").write_text("x\n")
+    commit(program, "another commit")
+    assert gitutil.head_of(program) == git(program, "rev-parse", "HEAD").strip()  # never stale
+    git(program, "pack-refs", "--all")
+    assert gitutil.head_of(program) == git(program, "rev-parse", "HEAD").strip()  # packed refs
+    git(program, "worktree", "add", "-q", "-b", "line/L0001", str(tmp_path / "tree"))
+    (tmp_path / "tree" / "more.txt").write_text("y\n")
+    commit(tmp_path / "tree", "on the line")
+    assert gitutil.head_of(tmp_path / "tree") == git(tmp_path / "tree", "rev-parse", "HEAD").strip()
+    assert gitutil.head_of(tmp_path / "nowhere") == ""
+    assert "note.txt" in gitutil.file_history(program)

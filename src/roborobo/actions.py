@@ -338,6 +338,15 @@ def start(state: Path, program: Program, lid: str) -> str:
         conn.close()
     what = (f"with your {released} new instruction{'s' if released != 1 else ''}" if released
             else "from its progress notes (no new instruction)")
+    conn = service.connect(state / "service.db")
+    try:
+        running = conn.execute("SELECT stem FROM runs WHERE program = ? AND line = ? AND ended IS "
+                               "NULL ORDER BY id DESC", (program.name, lid)).fetchone()
+    finally:
+        conn.close()
+    if running:
+        return (f"{lid} is running now ({running['stem']}). It runs again as soon as that run "
+                f"ends, {what}.")
     return f"{lid} starts within a minute, {what}."
 
 
