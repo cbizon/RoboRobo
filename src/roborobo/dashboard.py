@@ -57,7 +57,7 @@ import markdown
 
 from roborobo import actions, artifacts, cluster, mapview
 from roborobo.config import Program
-from roborobo.gitutil import committed_at, git, show
+from roborobo.gitutil import file_history, show
 from roborobo.mapview import fold_lines
 from roborobo.night import with_model
 from roborobo.records import documents, load_ledger
@@ -615,6 +615,23 @@ def instruction_entries(program: Program, lid: str) -> list[dict]:
     return entries
 
 
+def committed(program: Program, rel: str) -> int:
+    """When a file last changed on main (Unix seconds), or 0 if it never was
+    committed there."""
+    entries = file_history(program.repo).get(rel)
+    return entries[0][1] if entries else 0
+
+
+def unfiled(conn: sqlite3.Connection, program: Program, lid: str) -> list[dict]:
+    """What the scientist has said from the dashboard that the service hasn't
+    written into the line's instruction file yet (it does at its next look)."""
+    rows = conn.execute("SELECT at, question, text FROM said WHERE program = ? AND line = ? AND "
+                        "filed = 0 ORDER BY id", (program.name, lid)).fetchall()
+    return [{"heading": row["at"], "at": datetime.fromisoformat(row["at"]).timestamp(),
+             "question": row["question"], "text": row["text"], "to_the_minute": False}
+            for row in rows]
+
+
 def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
               summary: tuple[str, dict] | None) -> dict:
     """What the line is waiting to hear and what it has been told since its
@@ -623,10 +640,10 @@ def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
     since."""
     last = conn.execute("SELECT started FROM runs WHERE program = ? AND line = ? "
                         "ORDER BY id DESC", (program.name, lid)).fetchone()
-    summarised = committed_at(program.repo, summary[0]) if summary else 0
+    summarised = committed(program, summary[0]) if summary else 0
     since = datetime.fromisoformat(last["started"]).timestamp() if last else summarised
     path = program.repo / "lines" / lid / "instruction.md"
-    written = committed_at(program.repo, path.relative_to(program.repo).as_posix()) \
+    written = committed(program, path.relative_to(program.repo).as_posix()) \
         if path.is_file() else 0
     waiting = conn.execute("SELECT 1 FROM events WHERE program = ? AND line = ? AND kind = "
                            "'instruction' AND status IN ('held', 'pending')",
@@ -641,7 +658,8 @@ def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
             return entry["at"] + 60 > since and bool(waiting)
         return entry["at"] >= int(since)
 
-    new = [entry for entry in instruction_entries(program, lid) if is_new(entry)]
+    new = [entry for entry in instruction_entries(program, lid) if is_new(entry)] \
+        + unfiled(conn, program, lid)
     asked = summary[1].get("questions", []) if summary and summarised >= answered_after(program) \
         else []
     same = lambda text: " ".join(str(text).split())  # noqa: E731
@@ -804,10 +822,7 @@ def pin_versions(program: Program, rel: str) -> list[tuple[str, int, str]]:
     """Every version of a pinned file, oldest first: (commit, when, what the
     commit said changed). Main's own history, so a line's work counts from
     when it was merged."""
-    out = git(program.repo, "log", "--first-parent", "--reverse", "--format=%H%x09%ct%x09%s",
-              "HEAD", "--", rel, check=False)
-    return [(sha, int(at), subject) for sha, at, subject in
-            (row.split("\t", 2) for row in out.splitlines() if row.strip())]
+    return list(reversed(file_history(program.repo).get(rel, [])))
 
 
 def pin_body(raw: bytes, kind: str, image: str, m: Marks | None = None) -> str:
@@ -908,7 +923,7 @@ def when(epoch: float, zone: str = "UTC") -> str:
 def last_heard(program: Program, lid: str, line: dict, summaries: list[tuple[str, dict]],
                runs: list) -> float:
     """When the line last said anything: its newest summary, note or service run."""
-    moments = [committed_at(program.repo, rel) for rel, _ in summaries[-1:]]
+    moments = [committed(program, rel) for rel, _ in summaries[-1:]]
     moments += [datetime.fromisoformat(n["at"]).timestamp() for n in line.get("notes", [])[-1:]]
     moments += [datetime.fromisoformat(r["started"]).timestamp() for r in runs
                 if r["line"] == lid][:1]
@@ -941,7 +956,7 @@ def line_documents_by_kind(program: Program) -> tuple[dict, dict]:
     out = {}
     for folder, schema in (("sessions", "session-summary.schema.json"),
                            ("reviews", "review.schema.json")):
-        found, _ = documents(program, folder, schema)
+        found, _ = documents(program, folder, schema, validate=False)
         by_line: dict[str, list[tuple[str, dict]]] = {}
         for rel, doc in sorted(found, key=lambda item: run_order(item[0])):
             if doc.get("line_id"):
@@ -969,7 +984,7 @@ def answered_after(program: Program) -> int:
     """When the newest instruction file was committed: questions from runs
     committed before it are taken as answered by it."""
     files = sorted((program.repo / "instructions").glob("20*.md"))
-    return committed_at(program.repo, files[-1].relative_to(program.repo).as_posix()) if files else 0
+    return committed(program, files[-1].relative_to(program.repo).as_posix()) if files else 0
 
 
 def verdict_counts(review: dict) -> str:
@@ -991,7 +1006,7 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
     """The home page's part for one program: its lines, grouped by what state
     each is in. Nothing is answered here; each line's page has its story and
     its questions."""
-    records, _ = load_ledger(program, history=False)
+    records, _ = load_ledger(program, history=False, validate=False)
     lines = fold_lines(records.get("lines.jsonl", []))
     all_sessions, _ = line_documents_by_kind(program)
     sessions, reviews = latest_documents(program)
@@ -1435,9 +1450,11 @@ def doc_page(program: Program, rel: str, lines_using: list[str], m: Marks | None
 
 
 def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program,
-                        notes: list[str]) -> None:
-    """A page per line, and a page per document lines keep."""
-    records, _ = load_ledger(program, history=False)
+                        notes: list[str], only: set[str] | None = None) -> None:
+    """A page per line, and a page per document lines keep. With ``only``,
+    just those lines' pages: what an action from the dashboard changed, drawn
+    at once; everything else waits for the service's next look."""
+    records, _ = load_ledger(program, history=False, validate=False)
     lines = fold_lines(records.get("lines.jsonl", []))
     sessions, reviews = line_documents_by_kind(program)
     base = folder / program.name
@@ -1445,17 +1462,22 @@ def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program
     terms = program_terms(records)
     m = Marks(program, lines, terms, "../", records)
     base.mkdir(parents=True, exist_ok=True)
-    write_record_pages(base, program, records, m)
-    (base / "terms.html").write_text(terms_page(program, terms, m))
+    if only is None:
+        write_record_pages(base, program, records, m)
+        (base / "terms.html").write_text(terms_page(program, terms, m))
     open_jobs = [j for j in cluster.load_jobs(program) if not j.get("ended_at")]
     states = {lid: line_state(conn, program, lid, line, (sessions.get(lid) or [None])[-1],
                               [j for j in open_jobs if j.get("line_id") == lid], notes)
               for lid, line in lines.items()}
     for lid, line in lines.items():
+        if only is not None and lid not in only:
+            continue
         target = base / "lines" / f"{lid}.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(line_page(conn, program, lid, line, sessions.get(lid, []),
                                     reviews.get(lid, []), notes, lines, m, states))
+        if only is not None:
+            continue
         write_pins(base, program, lid, line, m)
         kept = [rel for rel, _ in line_documents(program, lid, line)]
         kept += [rel for rel, _ in sessions.get(lid, []) + reviews.get(lid, [])]
@@ -1469,14 +1491,19 @@ def write_program_pages(folder: Path, conn: sqlite3.Connection, program: Program
 
 
 def write(state: Path, conn: sqlite3.Connection, programs: list[Program],
-          looks: dict[str, list[str]], errors: dict[str, list[str]]) -> Path:
-    """Write the dashboard and each program's map; return the page's path."""
+          looks: dict[str, list[str]], errors: dict[str, list[str]],
+          only: dict[str, set[str]] | None = None) -> Path:
+    """Write the dashboard and each program's map; return the page's path.
+    With ``only`` (program -> lines), just the home page and those lines'
+    pages: what an action changed, without redrawing everything else."""
     folder = state / "dashboard"
     folder.mkdir(parents=True, exist_ok=True)
     sections = []
     for program in programs:
-        mapview.write(program, folder / program.name / "map.html", 14, history=False)
-        write_program_pages(folder, conn, program, looks.get(program.name, []))
+        if only is None:
+            mapview.write(program, folder / program.name / "map.html", 14, history=False)
+        write_program_pages(folder, conn, program, looks.get(program.name, []),
+                            None if only is None else only.get(program.name, set()))
         sections.append(program_section(conn, program, looks.get(program.name, [])))
     for name, lines in errors.items():
         sections.append(f"<h2>{esc(name)}</h2><div class=needs><div class='card bad'>"
@@ -1518,10 +1545,11 @@ class QuietHandler(SimpleHTTPRequestHandler):
         except actions.Refused as refused:
             said, code = f"Not done: {refused}", 403
         if code == 200:
-            # Show it at once: redraw the pages, then go back to where the form was.
-            rerender(self.state, self.repos)
-            back = urlsplit(self.headers.get("Referer", "")).path or "/index.html"
+            # Show it at once: redraw what it touched, then go back to where the form was.
             opened = re.match(r"(L\d{4}) ", said) if fields.get("action") == "branch" else None
+            touched = {fields.get("line", "")} | ({opened[1]} if opened else set())
+            rerender(self.state, self.repos, {fields.get("program", ""): touched - {""}})
+            back = urlsplit(self.headers.get("Referer", "")).path or "/index.html"
             if opened:  # go to the line just opened
                 back = f"/{quote(fields.get('program', ''))}/lines/{opened[1]}.html"
             self.send_response(303)
@@ -1544,15 +1572,16 @@ class QuietHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def rerender(state: Path, repos: list[Path]) -> None:
+def rerender(state: Path, repos: list[Path], only: dict[str, set[str]] | None = None) -> None:
     """Redraw the dashboard now (after an action), with the notes of the
-    service's last look."""
+    service's last look: the home page and the lines the action touched."""
     from roborobo import config, service
     saved = state / "looks.json"
     last = json.loads(saved.read_text()) if saved.exists() else {"looks": {}, "errors": {}}
     conn = service.connect(state / "service.db")
     try:
-        write(state, conn, [config.load(repo) for repo in repos], last["looks"], last["errors"])
+        write(state, conn, [config.load(repo) for repo in repos], last["looks"], last["errors"],
+              only)
     finally:
         conn.close()
 

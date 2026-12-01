@@ -12,7 +12,8 @@ repository lock, then pushed:
   pause, close or reopen a line, with a comment kept as a note saying why;
 - ``instruct``: add to a line's own instruction
   (``lines/<line>/instruction.md``); answering one of a run's questions is an
-  instruction that quotes the question. Nothing starts yet;
+  instruction that quotes the question. Nothing starts yet, and nothing
+  waits: it is kept in the service's database and filed at the next look;
 - ``pin``: name something the line must always keep current and show (its
   current algorithm, its phase diagram); the line makes it at its next run;
   ``unpin`` takes it off;
@@ -149,29 +150,61 @@ def line_status(program: Program, lid: str, status: str, comment: str = "",
                                            if comment else "")
 
 
-def instruct(program: Program, lid: str, text: str, question: str = "") -> str:
+def instruct(state: Path, program: Program, lid: str, text: str, question: str = "") -> str:
+    """Save an instruction or an answer for a line. It is kept in the
+    service's database and shown on the page at once; the service writes it
+    into ``lines/<line>/instruction.md`` at its next look (``file_said``).
+    Saving must not wait on the repository: answering five questions meant
+    five waits for whatever the service was doing with it."""
+    from roborobo import service
     line_of(program, lid)
     text = (text or "").strip()
     if not text:
         raise Refused("nothing was written")
     if len(text) > MAX_TEXT or len(question) > MAX_TEXT:
         raise Refused(f"that is over {MAX_TEXT} characters; write it in the repository instead")
-    path = program.repo / "lines" / lid / "instruction.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    at = now(program)
-    entry = [f"## {at:%Y-%m-%d %H:%M:%S}, {program.scientist}, from the dashboard", ""]
-    if question.strip():
-        entry += ["You asked:", "", *(f"> {row}" for row in question.strip().splitlines()), "",
-                  "Answer:", ""]
-    entry += [text, ""]
-    before = path.read_text().rstrip("\n") + "\n\n" if path.exists() else (
-        f"# Instructions for {lid}\n\nNewest last. {program.scientist} writes this file.\n\n")
-    path.write_text(before + "\n".join(entry))
-    rel = path.relative_to(program.repo).as_posix()
-    what = "answered a question of" if question.strip() else "instructed"
-    commit(program, [rel], f"{program.scientist} {what} {lid}, from the dashboard")
+    conn = service.connect(state / "service.db")
+    try:
+        conn.execute("INSERT INTO said (program, line, at, question, text) VALUES (?, ?, ?, ?, ?)",
+                     (program.name, lid, now(program).isoformat(), question.strip(), text))
+        conn.commit()
+    finally:
+        conn.close()
     return (f"Saved for {lid}. Nothing starts yet: add more if you like, then press Start "
             f"on {lid} when it's ready to go.")
+
+
+def file_said(conn, program: Program) -> int:
+    """Write what the scientist said from the dashboard into each line's own
+    instruction file and commit it (the caller holds the repository and
+    pushes). Returns how many entries were filed."""
+    rows = conn.execute("SELECT id, line, at, question, text FROM said WHERE program = ? AND "
+                        "filed = 0 ORDER BY id", (program.name,)).fetchall()
+    if not rows:
+        return 0
+    touched = []
+    for row in rows:
+        lid, at = row["line"], datetime.fromisoformat(row["at"])
+        path = program.repo / "lines" / lid / "instruction.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = [f"## {at:%Y-%m-%d %H:%M:%S}, {program.scientist}, from the dashboard", ""]
+        if row["question"]:
+            entry += ["You asked:", "", *(f"> {part}" for part in row["question"].splitlines()), "",
+                      "Answer:", ""]
+        entry += [row["text"], ""]
+        before = path.read_text().rstrip("\n") + "\n\n" if path.exists() else (
+            f"# Instructions for {lid}\n\nNewest last. {program.scientist} writes this file.\n\n")
+        path.write_text(before + "\n".join(entry))
+        rel = path.relative_to(program.repo).as_posix()
+        if rel not in touched:
+            touched.append(rel)
+    lids = ", ".join(sorted({row["line"] for row in rows}))
+    git(program.repo, "add", "--", *touched)
+    git(program.repo, "commit", "-q", "-m",
+        f"{program.scientist} said {len(rows)} thing(s) to {lids}, from the dashboard", "--", *touched)
+    conn.executemany("UPDATE said SET filed = 1 WHERE id = ?", [(row["id"],) for row in rows])
+    conn.commit()
+    return len(rows)
 
 
 def pin(program: Program, lid: str, title: str, about: str, slug: str = "",
@@ -299,6 +332,8 @@ def start(state: Path, program: Program, lid: str) -> str:
             if line_id == lid:
                 service.add_event(conn, program, lid, "instruction", key, detail, "held")
         released = service.start_line(conn, program, lid)
+        released += conn.execute("SELECT COUNT(*) FROM said WHERE program = ? AND line = ? AND "
+                                 "filed = 0", (program.name, lid)).fetchone()[0]
     finally:
         conn.close()
     what = (f"with your {released} new instruction{'s' if released != 1 else ''}" if released
@@ -329,15 +364,20 @@ def perform(state: Path, repos: list[Path], form: dict[str, str]) -> str:
         raise Refused("that isn't the dashboard token")
     program = find(repos, form.get("program", ""))
     action = form.get("action")
+    # Saying something, Start and Resume touch only the service's database, so
+    # they never wait for whatever the service is doing with the repository.
+    if action == "instruct":
+        return instruct(state, program, form.get("line", ""), form.get("text", ""),
+                        form.get("question", ""))  # and no look: nothing runs until Start
+    if action in ("start", "resume"):
+        said = start(state, program, form.get("line", "")) if action == "start" else \
+            resume(state, program, form.get("line", ""))
+        WAKE.set()
+        return said
     with lines.MERGE_LOCK:  # the service's own commits, merges and pushes wait, and so do we
         if action == "line-status":
             said = line_status(program, form.get("line", ""), form.get("status", ""),
                                form.get("comment", ""), form.get("purpose", ""))
-        elif action == "instruct":
-            said = instruct(program, form.get("line", ""), form.get("text", ""),
-                            form.get("question", ""))
-        elif action == "resume":
-            said = resume(state, program, form.get("line", ""))
         elif action == "pin":
             said = pin(program, form.get("line", ""), form.get("title", ""), form.get("about", ""))
         elif action == "unpin":
@@ -348,8 +388,6 @@ def perform(state: Path, repos: list[Path], form: dict[str, str]) -> str:
             said = branch(program, form.get("line", ""), form.get("name", ""),
                           form.get("purpose", ""), form.get("closes_when", ""),
                           form.get("pin_title", ""), form.get("pin_about", ""))
-        elif action == "start":
-            said = start(state, program, form.get("line", ""))
         else:
             raise Refused(f"{action!r} isn't something this page can do")
     WAKE.set()

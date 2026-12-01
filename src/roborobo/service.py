@@ -92,6 +92,15 @@ CREATE TABLE IF NOT EXISTS holds (       -- the program waits, e.g. for the Clau
     until TEXT NOT NULL,
     reason TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS said (        -- what the scientist said from the dashboard
+    id INTEGER PRIMARY KEY,
+    program TEXT NOT NULL,
+    line TEXT NOT NULL,
+    at TEXT NOT NULL,
+    question TEXT NOT NULL,
+    text TEXT NOT NULL,
+    filed INTEGER NOT NULL DEFAULT 0     -- written into the line's instruction file
+);
 CREATE TABLE IF NOT EXISTS timers (      -- wake-ups a line set for itself (program wake)
     id INTEGER PRIMARY KEY,
     program TEXT NOT NULL,
@@ -695,8 +704,14 @@ def look(conn, program: Program, at: datetime | None = None, wait: bool = True,
             pause(conn, program, reason)
             return notes + [f"paused: {reason}"]
         synced = sync_template(program)
+        actions.file_said(conn, program)  # answers saved since the last look, into the repository
         try:
             notes += collect(conn, program, today(program, at))
+            # Start covers everything said before it, including what was filed just now.
+            conn.execute("UPDATE events SET status = 'pending' WHERE program = ? AND status = "
+                         "'held' AND line IN (SELECT line FROM events WHERE program = ? AND "
+                         "kind = 'start' AND status = 'pending')", (program.name, program.name))
+            conn.commit()
         except ValueError as error:  # reviews or the ledger don't validate
             pause(conn, program, str(error))
             return notes + [f"paused: {error}"]

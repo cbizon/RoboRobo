@@ -98,10 +98,13 @@ def append_only(program: Program, rel: str) -> list[str]:
     return problems
 
 
-def load_ledger(program: Program, history: bool = True) -> tuple[dict[str, list[dict]], list[str]]:
+def load_ledger(program: Program, history: bool = True,
+                validate: bool = True) -> tuple[dict[str, list[dict]], list[str]]:
     """The ledger's records and what is wrong with them. ``history`` also
     checks each file against git for rewritten lines, which costs a git call
-    per commit; pages that only show the records leave it to the checks."""
+    per commit; pages that only show the records leave it to the checks, and
+    leave the schemas to them too (``validate``), which is most of the cost of
+    reading a large ledger."""
     records: dict[str, list[dict]] = {}
     problems = []
     for filename, (schema, id_field, letter) in LEDGER.items():
@@ -122,7 +125,8 @@ def load_ledger(program: Program, history: bool = True) -> tuple[dict[str, list[
             except json.JSONDecodeError as error:
                 problems.append(f"{rel}:{number}: not JSON ({error.msg})")
                 continue
-            problems += [f"{rel}:{number}: {e}" for e in schema_errors(record, schema)]
+            if validate:
+                problems += [f"{rel}:{number}: {e}" for e in schema_errors(record, schema)]
             if not str(record.get(id_field, "")).startswith(letter):
                 problems.append(f"{rel}:{number}: {id_field} should start with {letter}")
             records[filename].append(record)
@@ -205,7 +209,8 @@ def latest(records: list[dict], id_field: str) -> dict[str, dict]:
     return out
 
 
-def documents(program: Program, folder: str, schema: str) -> tuple[list[tuple[str, dict]], list[str]]:
+def documents(program: Program, folder: str, schema: str,
+              validate: bool = True) -> tuple[list[tuple[str, dict]], list[str]]:
     found, problems = [], []
     for path in sorted((program.repo / folder).glob("*.json")):
         rel = path.relative_to(program.repo).as_posix()
@@ -214,7 +219,8 @@ def documents(program: Program, folder: str, schema: str) -> tuple[list[tuple[st
         except json.JSONDecodeError as error:
             problems.append(f"{rel}: not JSON ({error.msg})")
             continue
-        problems += [f"{rel}: {e}" for e in schema_errors(document, schema)]
+        if validate:
+            problems += [f"{rel}: {e}" for e in schema_errors(document, schema)]
         found.append((rel, document))
     return found, problems
 
