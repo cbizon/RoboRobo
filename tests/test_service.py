@@ -874,15 +874,22 @@ def test_answers_wait_for_start_then_run_together(served, tmp_path, acting):
     code, said = acting(action="instruct", line="L0001", text="Yes, go higher.",
                         question="Should the heater go higher?")
     assert code == 200 and "Nothing starts yet" in said
-    text = (served / "lines" / "L0001" / "instruction.md").read_text()
-    assert "> Should the heater go higher?" in text and "Pat, from the dashboard" in text
+    # Dec 1: saving took minutes, each answer waiting on the repository. It is
+    # kept by the service and shown at once; the repository gets it at the next look.
+    assert not (served / "lines" / "L0001" / "instruction.md").exists()
+    assert not actions.WAKE.is_set()  # and no look is asked for: nothing runs until Start
     assert "Ready when you are" in row(live_index(tmp_path), "L0001")  # on the page at once
     saved = line_page_of(tmp_path, "L0001")
     assert "Also saved for its next run" in saved and "Yes, go higher." in saved
     assert "1 instruction saved. Nothing runs until you press Start." in saved
     look(served, db)
+    text = (served / "lines" / "L0001" / "instruction.md").read_text()
+    assert "> Should the heater go higher?" in text and "Pat, from the dashboard" in text
+    assert git(served, "rev-parse", "HEAD") == git(served, "rev-parse", "origin/main")  # pushed
     look(served, db)
     assert runs(db) == []  # saved, not started
+    assert "Also saved for its next run" in line_page_of(tmp_path, "L0001")  # once, not twice
+    assert line_page_of(tmp_path, "L0001").count("Yes, go higher.") == 1
     assert "Ready when you are" in row(dashboard_page(served, tmp_path, db), "L0001")
     code, _ = acting(action="instruct", line="L0001", text="And try the spare heater.")
     assert code == 200
@@ -1405,3 +1412,26 @@ def test_a_line_can_run_on_its_own_model(served, tmp_path, acting, monkeypatch):
     code, said = acting(action="model", line="L0001", model="")
     assert code == 200 and "back on the program's model" in said
     assert service.line_model(prog, "L0001") is None
+
+
+def test_start_right_after_saving_takes_what_was_saved(served, tmp_path, acting):
+    """Chris, Dec 1: "If I save things, is it immediately safe to start?" Yes:
+    the look that begins the run files what was saved first."""
+    db = conn(tmp_path)
+    look(served, db)
+    acting(action="instruct", line="L0001", text="Yes, go higher.",
+           question="Should the heater go higher?")
+    acting(action="instruct", line="L0001", text="And try the spare heater.")
+    code, said = acting(action="start", line="L0001")  # at once: no look in between
+    assert code == 200 and "with your 2 new instructions" in said
+    look(served, db)
+    (ran,) = runs(db)
+    assert ran["line"] == "L0001"
+    assert "Your instruction is lines/L0001/instruction.md" in prompts(tmp_path)[0]
+    text = git(served, "show", "origin/main:lines/L0001/instruction.md")
+    assert "Yes, go higher." in text and "And try the spare heater." in text
+    # it was in the run's worktree before the worker began
+    first = git(served, "log", "--format=%s", "--reverse", "--", "lines/L0001/instruction.md").splitlines()[0]
+    assert "said 2 thing(s) to L0001" in first
+    look(served, db)
+    assert len(runs(db)) == 1  # and it doesn't run a second time for them

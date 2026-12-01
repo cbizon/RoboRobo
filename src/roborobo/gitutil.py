@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import time
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -39,3 +41,37 @@ def committed_at(repo: Path, path: str) -> int:
 def has_head(repo: Path) -> bool:
     return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
                           capture_output=True).returncode == 0
+
+
+@lru_cache(maxsize=4)
+def _file_history(repo: str, head: str) -> dict[str, list[tuple[str, int, str]]]:
+    out = git(Path(repo), "-c", "core.quotepath=off", "log", "--first-parent",
+              "--diff-merges=first-parent", "--name-only", "--format=%x00%H%x09%ct%x09%s", head)
+    index: dict[str, list[tuple[str, int, str]]] = {}
+    for block in out.split("\x00")[1:]:
+        header, _, names = block.partition("\n")
+        sha, when, subject = header.split("\t", 2)
+        for name in names.splitlines():
+            if name.strip():
+                index.setdefault(name.strip(), []).append((sha, int(when), subject))
+    return index
+
+
+def file_history(repo: Path) -> dict[str, list[tuple[str, int, str]]]:
+    """Every file's commits on the current branch's own (first-parent) line,
+    newest first, as (commit, when, subject): one walk of the history, kept
+    until HEAD moves. A page that asks about a hundred files must not start a
+    hundred gits, each walking the history again; that took the dashboard two
+    minutes to draw."""
+    known = _HEADS.get(str(repo))
+    if known and time.monotonic() - known[0] < HEAD_FRESH:
+        return _file_history(str(repo), known[1]) if known[1] else {}
+    head = git(repo, "rev-parse", "HEAD").strip() if has_head(repo) else ""
+    _HEADS[str(repo)] = (time.monotonic(), head)
+    return _file_history(str(repo), head) if head else {}
+
+
+# Where HEAD was when last asked, per repository: asking git costs a process,
+# and one page asks about many files within the same moment.
+HEAD_FRESH = 2.0  # seconds
+_HEADS: dict[str, tuple[float, str]] = {}

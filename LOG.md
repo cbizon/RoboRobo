@@ -45,6 +45,24 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-01 (saving an answer took minutes)
+
+Chris: "I type a few words, hit save answer and have to wait minutes
+before I can answer the second question."
+
+- Drawing the dashboard took 141 seconds on the service: about 150 git
+  calls, each walking the history for one file, on a slow volume. Commit
+  times and a pinned file's versions now come from one walk of main's
+  history, kept until HEAD moves.
+- Every action redrew everything before answering. It now redraws the home
+  page and the lines it touched; the rest waits for the next look.
+- Saving an answer committed and pushed while holding the repository, and
+  asked for a look, so the next answer waited for that look. What the
+  scientist says is now kept in the service's database, shown at once, and
+  filed into the line's instruction file at the next look; saving asks for
+  no look, since nothing runs until Start. Start and Resume don't wait on
+  the repository either.
+
 ## 2026-12-01 (a model per line)
 
 - Chris: "is it possible to set the model per line? L0009 is struggling
