@@ -38,7 +38,9 @@ def settings(program: Program) -> str:
              "Bash(git push:*)", "Bash(git tag:*)", "Bash(git commit --amend:*)",
              "Bash(git rebase:*)", "Bash(git reset --hard:*)",
              "Bash(program approve:*)", "Bash(uv run program approve:*)",
-             "Bash(uv run --project * program approve:*)"]
+             "Bash(uv run --project * program approve:*)",
+             "Bash(program apply:*)", "Bash(uv run program apply:*)",
+             "Bash(uv run --project * program apply:*)"]
     allow = ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]
     extra = [str(Path(program.data_dir).expanduser().resolve()), str(ROOT)]
     return json.dumps({"permissions": {"allow": allow, "deny": deny,
@@ -52,6 +54,18 @@ def rendered(program: Program, path: str) -> str:
         return settings(program)
     source = TEMPLATE / path
     return fill(source.read_text(), program.values(ROOT), str(source))
+
+
+def pending(program: Program) -> dict[str, tuple[str | None, str]]:
+    """Template-owned files a sync would change: path -> (text now, text to be)."""
+    out = {}
+    for path in TEMPLATE_OWNED:
+        target = program.repo / path
+        old = target.read_text() if target.exists() else None
+        new = rendered(program, path)
+        if old != new:
+            out[path] = (old, new)
+    return out
 
 
 def write_template_owned(program: Program) -> list[str]:
@@ -99,5 +113,5 @@ def template_drift(program: Program) -> list[str]:
         [path for path in RETIRED if (program.repo / path).exists()]
 
 
-__all__ = ["CONFIG", "fill", "remove_retired", "rendered", "settings", "template_drift",
+__all__ = ["CONFIG", "fill", "pending", "remove_retired", "rendered", "settings", "template_drift",
            "write_missing_seeded", "write_template_owned"]

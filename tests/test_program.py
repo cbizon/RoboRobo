@@ -227,7 +227,12 @@ def test_template_drift_fails_and_sync_fixes(program, capsys):
     (program / "CLAUDE.md").write_text("Do whatever you like.\n")
     code, out = check(program, capsys)
     assert code == 1 and "CLAUDE.md differs from RoboRobo's template" in out
-    assert run("sync", "--repo", program) == 0
+    # it removes a line of the file as it stands, so it shows that and wants a yes
+    refused = run("sync", "--repo", program)
+    assert "This would remove text from CLAUDE.md (shown above). Nothing was changed." in str(refused)
+    assert "-Do whatever you like." in capsys.readouterr().out
+    assert (program / "CLAUDE.md").read_text() == "Do whatever you like.\n"
+    assert run("sync", "--yes", "--repo", program) == 0
     assert check(program, capsys)[0] == 0
 
 
@@ -515,6 +520,7 @@ def night_program(program, tmp_path, monkeypatch):
     monkeypatch.setenv("STAND_IN_PROMPTS", str(tmp_path / "prompts.txt"))
     with (program / "program.toml").open("a") as f:
         f.write(f'\n[runs]\nagent = ["{sys.executable}", "{script}"]\nworker_minutes = 1\n')
+    assert run("sync", "--yes", "--repo", program) == 0  # the instructions state the limit
     append(program, "lines.jsonl", line("L0001"))
     append(program, "lines.jsonl", line("L0002", by="agent", name="Spare heater",
                                         question="Does the spare drift?", reason="One is one sample.",
@@ -658,3 +664,113 @@ def test_head_is_read_without_git_and_matches_it(program, tmp_path):
     assert gitutil.head_of(tmp_path / "tree") == git(tmp_path / "tree", "rev-parse", "HEAD").strip()
     assert gitutil.head_of(tmp_path / "nowhere") == ""
     assert "note.txt" in gitutil.file_history(program)
+
+
+# Dec 1: changing one setting took ten commands, four of them failures, and
+# nearly dropped two of the agents' rules.
+
+def test_apply_does_the_whole_change_in_one_go(program, tmp_path, capsys):
+    """Edit a setting, run one command: re-rendered, committed, approved, pushed,
+    and the limit the agent is told is the one in force."""
+    run("approve", "--repo", program)
+    assert "stopped after 60 minutes" in (program / "CLAUDE.md").read_text()
+    with (program / "program.toml").open("a") as f:
+        f.write("\n[runs]\nworker_minutes = 120\n")
+    elsewhere = tmp_path / "service"  # the service pushes meanwhile
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(elsewhere)], check=True)
+    (elsewhere / "notes.txt").write_text("a run's work\n")
+    commit(elsewhere, "the service's commit")
+    git(elsewhere, "push", "-q", "origin", "main")
+    capsys.readouterr()
+    assert run("apply", "--yes", "--repo", program, "-m", "two hours a run") == 0
+    out = capsys.readouterr().out
+    assert "pulled 1 commit(s)" in out and "will update CLAUDE.md" in out
+    assert "committed:" in out and "approved and pushed approved/" in out
+    assert "stopped after 120 minutes" in (program / "CLAUDE.md").read_text()
+    assert "its time limit, 120 minutes" in (program / "scheduled" / "line.md").read_text()
+    assert git(program, "rev-parse", "HEAD") == git(program, "rev-parse", "origin/main")
+    assert git(program, "status", "--porcelain").strip() == ""
+    assert run("check", "--repo", program) == 0
+    assert "two hours a run" in git(program, "log", "--format=%s", "-3")
+    assert run("apply", "--repo", program) == 0  # nothing to change: a fresh approval, no error
+
+
+def test_settings_show_what_is_in_force_and_where_it_comes_from(program, capsys):
+    with (program / "program.toml").open("a") as f:
+        f.write("\n[service]\nmax_parallel_lines = 4\n")
+    capsys.readouterr()
+    assert run("settings", "--repo", program) == 0
+    out = capsys.readouterr().out
+    assert "worker_minutes = 60" in out and "(default)" in out.split("worker_minutes = 60")[1].splitlines()[0]
+    assert "(program.toml)" in out.split("max_parallel_lines = 4")[1].splitlines()[0]
+    assert "max_runs_per_line_per_day = 3" in out and "min_minutes_between_runs = 60" in out
+
+
+def test_approve_says_what_is_missing_and_changes_nothing(program, tmp_path):
+    run("approve", "--repo", program)
+    before = git(program, "rev-parse", "HEAD")
+    (program / "budgets.yaml").write_text((program / "budgets.yaml").read_text() + "# a change\n")
+    said = run("approve", "--repo", program)
+    assert "Not approved; nothing was changed." in said and "budgets.yaml" in said
+    assert "program apply" in said and "Traceback" not in said
+    assert git(program, "rev-parse", "HEAD") == before
+    commit(program, "my change")
+    elsewhere = tmp_path / "service"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(elsewhere)], check=True)
+    (elsewhere / "notes.txt").write_text("a run's work\n")
+    commit(elsewhere, "the service's commit")
+    git(elsewhere, "push", "-q", "origin", "main")
+    mine = git(program, "rev-parse", "HEAD")
+    said = run("approve", "--repo", program)
+    assert "1 commit(s) behind origin/main" in said and "pull" in said
+    assert git(program, "rev-parse", "HEAD") == mine  # no approval commit left behind
+    assert not [t for t in git(program, "tag", "--points-at", "HEAD").split() if t.startswith("approved/")]
+    git(program, "worktree", "add", "-q", "-b", "line/L0001", str(tmp_path / "demo.L0001"))
+    said = run("approve", "--repo", tmp_path / "demo.L0001")
+    assert "is a line's worktree" in said and f"--repo {program}" in said
+    assert "is a line's worktree" in run("sync", "--repo", tmp_path / "demo.L0001")
+
+
+def test_a_refused_push_leaves_no_approval_behind(program, tmp_path, monkeypatch):
+    from roborobo import approvals
+    run("approve", "--repo", program)
+    elsewhere = tmp_path / "service"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(elsewhere)], check=True)
+    (elsewhere / "notes.txt").write_text("a run's work\n")
+    commit(elsewhere, "pushed between the check and the push")
+    git(elsewhere, "push", "-q", "origin", "main")
+    monkeypatch.setattr(approvals, "ready", lambda program, remote="origin": None)  # the race
+    __import__("time").sleep(1.1)  # a later second: the approval is a commit of its own
+    before, record = git(program, "rev-parse", "HEAD"), (program / "approvals.json").read_text() \
+        if (program / "approvals.json").exists() else None
+    tags = git(program, "tag")
+    said = run("approve", "--repo", program)
+    assert "the push was refused" in said and "Nothing was left behind" in said
+    assert git(program, "rev-parse", "HEAD") == before and git(program, "tag") == tags
+    assert git(program, "status", "--porcelain").strip() == ""
+
+
+def test_an_out_of_date_roborobo_changes_nothing(program, tmp_path, monkeypatch):
+    """A sibling checkout left on an old branch rendered CLAUDE.md from a stale
+    template and silently dropped two of the agents' rules."""
+    from roborobo import cli
+    upstream, stale = tmp_path / "roborobo.git", tmp_path / "roborobo"
+    subprocess.run(["git", "init", "-q", "--bare", str(upstream)], check=True)
+    subprocess.run(["git", "clone", "-q", str(upstream), str(stale)], check=True)
+    (stale / "a.txt").write_text("1\n")
+    commit(stale, "first")
+    git(stale, "push", "-q", "origin", "HEAD:main")
+    git(stale, "checkout", "-q", "-b", "fix/old-branch")
+    newer = tmp_path / "newer"
+    subprocess.run(["git", "clone", "-q", "-b", "main", str(upstream), str(newer)], check=True)
+    (newer / "b.txt").write_text("2\n")
+    commit(newer, "main moves on")
+    git(newer, "push", "-q", "origin", "main")
+    git(stale, "fetch", "-q", "origin")
+    monkeypatch.setattr(cli, "ROOT", stale)
+    (program / "CLAUDE.md").write_text("Do whatever you like.\n")
+    for command in (("sync", "--yes"), ("approve",), ("apply", "--yes")):
+        said = run(*command, "--repo", program)
+        assert "is on `fix/old-branch`, 1 commit(s) behind its main branch" in said, command
+        assert "nothing was changed" in said and "switch main" in said
+    assert (program / "CLAUDE.md").read_text() == "Do whatever you like.\n"

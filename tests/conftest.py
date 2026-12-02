@@ -21,6 +21,7 @@ def isolated_gitconfig(monkeypatch, tmp_path, signing_key):
     from roborobo import approvals
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("ROBOROBO_NO_FETCH", "1")  # tests don't call out to RoboRobo's remote
     (tmp_path / "gitconfig").write_text(
         "[user]\n\tname = Test Scientist\n\temail = t@example.org\n"
         f"\tsigningkey = {signing_key}.pub\n"

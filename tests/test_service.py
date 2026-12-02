@@ -108,6 +108,7 @@ def served(program, tmp_path, monkeypatch):
     with (program / "program.toml").open("a") as f:
         f.write(f'\n[runs]\nagent = ["{sys.executable}", "{script}"]\nworker_minutes = 1\n'
                 '\n[service]\nmin_minutes_between_runs = 0\n')
+    assert run("sync", "--yes", "--repo", program) == 0  # the instructions state the limits
     append(program, "lines.jsonl", line("L0001"))
     append(program, "lines.jsonl", line("L0002", by="agent", name="Spare heater",
                                         question="Does the spare drift?",
@@ -214,8 +215,7 @@ def test_runs_per_day_and_the_gap_between_them_are_limited(served, tmp_path, mon
     toml.write_text(toml.read_text().replace("min_minutes_between_runs = 0",
                                              "min_minutes_between_runs = 60\n"
                                              "max_runs_per_line_per_day = 2"))
-    commit(served, "limits")
-    assert run("approve", "--repo", served) == 0
+    assert run("apply", "--yes", "--repo", served, "-m", "limits") == 0
     db = conn(tmp_path)
     look(served, db)
     instruct(served, "## L0001 Heater\n\n1. One.\n")
@@ -917,8 +917,7 @@ def test_start_runs_a_line_whatever_its_limits_and_without_an_instruction(served
     toml.write_text(toml.read_text().replace("min_minutes_between_runs = 0",
                                              "min_minutes_between_runs = 600\n"
                                              "max_runs_per_line_per_day = 1"))
-    commit(served, "tight limits")
-    assert run("approve", "--repo", served) == 0
+    assert run("apply", "--yes", "--repo", served, "-m", "tight limits") == 0
     db = conn(tmp_path)
     look(served, db)
     instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")

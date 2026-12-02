@@ -122,6 +122,11 @@ class Program:
             "roborobo": tilde(roborobo),
             "schemas": tilde(roborobo / "schemas"),
             **{key: str(value) for key, value in self.schedule.items()},
+            # limits the agent is told about are the ones in force, never fixed text
+            "worker_minutes": f"{float(self.runs['worker_minutes']):g}",
+            "max_runs_per_line_per_day": str(self.service["max_runs_per_line_per_day"]),
+            "min_minutes_between_runs": str(self.service["min_minutes_between_runs"]),
+            "max_parallel_lines": str(self.service["max_parallel_lines"]),
         }
 
     def is_human_only(self, path: str) -> bool:
@@ -184,8 +189,9 @@ def render_config(name: str, title: str, scientist: str, data_dir: str,
                   schedule: dict[str, str], timezone: str) -> str:
     human = ", ".join(f'"{p}"' for p in DEFAULT_HUMAN_ONLY)
     lines = [
-        "# Written by `program new`; human-only. After editing, run `program sync`",
-        "# and `program approve`.",
+        "# Written by `program new`; human-only. After editing, run `program apply`",
+        "# (it checks, re-renders, commits, approves and pushes). `program settings`",
+        "# prints every setting in force, including the defaults not written here.",
         "[program]",
         f'name = "{name}"',
         f'title = "{title}"',

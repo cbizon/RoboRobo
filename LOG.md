@@ -45,6 +45,27 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-01 (changing one setting was brittle)
+
+Chris raised a line's time limit from 60 to 120 minutes: one line of
+program.toml, ten commands, four failures, and a `program sync` that
+quietly rendered CLAUDE.md from an old RoboRobo branch left checked out
+beside the program, dropping two of the agents' rules.
+
+- `program sync`, `approve` and `apply` change nothing unless this RoboRobo
+  has everything its main branch has, and say how to update it.
+- `sync` shows what it will change and wants a yes before it removes text.
+- `approve` checks first (your files committed, level with the remote, not
+  a line's worktree) and says what is missing, in a sentence, not a
+  traceback. A push refused at the last moment leaves no approval behind.
+- `program apply` does the whole "I edited my files" sequence: pull,
+  re-render, commit, approve, push.
+- `program settings` prints every setting in force and whether it is
+  written in program.toml or is the default.
+- The limits the agent is told (minutes per run, runs per day, gap between
+  runs) are rendered from the settings, so changing one changes the
+  instructions.
+
 ## 2026-12-01 (answering a line that is running)
 
 Chris: "If there is a line with questions but that is already running, is

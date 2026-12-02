@@ -244,7 +244,7 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
 
 ## Long jobs
 
-A line's run is about an hour; many jobs take longer. Run them as
+A line's run is stopped after {{worker_minutes}} minutes; many jobs take longer. Run them as
 background processes that outlive the run, and record them in your line's
 `progress.md` too:
 
