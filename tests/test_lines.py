@@ -20,8 +20,7 @@ def parallel(served):
     toml = served / "program.toml"
     toml.write_text(toml.read_text().replace("min_minutes_between_runs = 0",
                                              "min_minutes_between_runs = 0\nmax_parallel_lines = 2"))
-    commit(served, "two lines at once")
-    assert run("approve", "--repo", served) == 0
+    assert run("apply", "--repo", served, "-m", "two lines at once") == 0
     git(served, "push", "-q", "origin", "main")
     return served
 

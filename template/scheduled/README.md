@@ -11,7 +11,7 @@ It starts no new line after {{session_end}}.
 | What | When | Prompt |
 | --- | --- | --- |
 | Night runner | {{session_start}}, launchd job | `run-night.plist` |
-| One line's run | started by the runner, up to about an hour each | `line.md` |
+| One line's run | started by the runner, up to {{worker_minutes}} minutes each | `line.md` |
 | Checker, after each line | started by the runner, up to {{checker_minutes}} minutes | `line-checker.md` |
 | Debrief | {{debrief}}, Code tab scheduled task | `debrief.md` |
 

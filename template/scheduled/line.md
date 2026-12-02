@@ -33,7 +33,10 @@ session:
 - **A new line** you think is needed is opened with `status: "proposed"`
   and a `reason`. It doesn't run until {{scientist}} makes it active; don't
   register experiments in it.
-- **Time.** The runner stops you after its time limit (about an hour).
+- **Time.** The runner stops you after its time limit, {{worker_minutes}} minutes
+  (`worker_minutes` in `program.toml`). The service runs a line at most
+  {{max_runs_per_line_per_day}} times a day, at least {{min_minutes_between_runs}} minutes apart, unless
+  {{scientist}} presses Start.
   Start long work as background jobs (see "Long jobs" in CLAUDE.md), record
   them in `progress.md`, and end the run; a later run collects them. Leave
   ten minutes for the end.

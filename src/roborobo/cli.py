@@ -1,7 +1,11 @@
 """The ``program`` command.
 
     program new DIR --name NAME --title TITLE --scientist WHO --data-dir PATH
-    program sync      [--repo DIR]   re-render template-owned files
+    program apply     [--repo DIR] [-m WHY] [--yes]
+                                     after editing your files: check, re-render,
+                                     commit, approve and push, in one go (human only)
+    program settings  [--repo DIR]   every setting in force, and where it comes from
+    program sync      [--repo DIR] [--yes]   re-render template-owned files
     program approve   [--repo DIR]   record the scientist's approval (human only)
     program check     [--repo DIR]   fail loudly if a rule didn't hold
     program map       [--repo DIR]   write the program map, an HTML page
@@ -28,13 +32,16 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import os
+import subprocess
 import sys
+import tomllib
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from roborobo import artifacts, cluster, config, mapview, night, render, service, service_api
-from roborobo.approvals import approve
+from roborobo import ROOT, artifacts, cluster, config, mapview, night, render, service, service_api
+from roborobo.approvals import NotReady, approve, human_files, ready
 from roborobo.checks import check_program
 from roborobo.config import CONFIG
 from roborobo.gitutil import git
@@ -64,8 +71,65 @@ def cmd_new(args) -> int:
     return 0
 
 
-def cmd_sync(args) -> int:
-    program = config.load(args.repo)
+def roborobo_is_current() -> None:
+    """Stop unless this RoboRobo has everything its main branch has. The
+    template and the checks come from whichever checkout runs the command:
+    an old branch left checked out here once rendered a program's CLAUDE.md
+    from a stale template and silently dropped two of the agents' rules."""
+    if not (ROOT / ".git").exists():
+        return
+    if not os.environ.get("ROBOROBO_NO_FETCH"):
+        fetched = subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "origin"],
+                                 capture_output=True, text=True, timeout=60)
+        if fetched.returncode != 0:
+            print(f"warning: couldn't reach RoboRobo's remote to see if {ROOT} is current "
+                  f"({fetched.stderr.strip()[:120]}); going by what it last knew", file=sys.stderr)
+    known = git(ROOT, "rev-parse", "-q", "--verify", "refs/remotes/origin/main", check=False).strip()
+    if not known:
+        return
+    behind = int(git(ROOT, "rev-list", "--count", "HEAD..origin/main").strip())
+    if behind:
+        branch = git(ROOT, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        raise SystemExit(
+            f"RoboRobo in {ROOT} is on `{branch}`, {behind} commit(s) behind its main branch. "
+            "Its template and checks are out of date, so nothing was changed.\n"
+            f"Update it first:  git -C {ROOT} switch main && git -C {ROOT} pull")
+
+
+def own_folder(program) -> None:
+    """Stop if this is a line's worktree: the scientist's commands act on the
+    program's own folder."""
+    if program.repo != program.home:
+        raise SystemExit(f"{program.repo} is a line's worktree, not the program's own folder. "
+                         f"Run this with `--repo {program.home}`.")
+
+
+def sync(program, yes: bool) -> list[str]:
+    """Show what re-rendering would change, ask before it removes text, then
+    write. Returns the files it changed, created or removed."""
+    todo = render.pending(program)
+    losing = []
+    for path, (old, new) in todo.items():
+        if old is None:
+            print(f"will create {path}")
+            continue
+        diff = [row for row in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="",
+                                                    n=0) if not row.startswith(("---", "+++", "@@"))]
+        gone = [row for row in diff if row.startswith("-")]
+        print(f"will update {path}: {sum(row.startswith('+') for row in diff)} line(s) added, "
+              f"{len(gone)} removed")
+        for row in diff[:40]:
+            print(f"    {row}")
+        if len(diff) > 40:
+            print(f"    ... and {len(diff) - 40} more changed line(s)")
+        if gone:
+            losing.append(path)
+    if losing and not yes:
+        if not sys.stdin.isatty():
+            raise SystemExit("This would remove text from " + ", ".join(losing) + " (shown above). "
+                             "Nothing was changed. If that is right, run again with --yes.")
+        if input(f"Remove text from {', '.join(losing)} as shown? [y/N] ").strip().lower() != "y":
+            raise SystemExit("Nothing was changed.")
     changed = render.write_template_owned(program)
     created = render.write_missing_seeded(program)
     removed = render.remove_retired(program)
@@ -77,18 +141,99 @@ def cmd_sync(args) -> int:
         print(f"removed {path} (RoboRobo no longer uses it)")
     if not changed and not created and not removed:
         print("template-owned files already match")
+    return [*changed, *created, *removed]
+
+
+def cmd_sync(args) -> int:
+    program = config.load(args.repo)
+    own_folder(program)
+    roborobo_is_current()
+    sync(program, args.yes)
     return 0
 
 
 def cmd_approve(args) -> int:
     program = config.load(args.repo)
-    tag = approve(program, args.remote)
+    roborobo_is_current()
+    try:
+        tag = approve(program, args.remote)
+    except NotReady as why:
+        raise SystemExit(f"Not approved; nothing was changed. {why}") from None
     print(f"approved and pushed {tag}")
+    return 0
+
+
+def cmd_apply(args) -> int:
+    """After editing program.toml, budgets.yaml, DIRECTION.md or another of the
+    scientist's files: everything it takes for the change to be in force."""
+    program = config.load(args.repo)
+    own_folder(program)
+    roborobo_is_current()
+    repo, remote = program.repo, args.remote
+    branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    git(repo, "fetch", "-q", remote, check=False)
+    if git(repo, "rev-parse", "-q", "--verify", f"refs/remotes/{remote}/{branch}", check=False).strip():
+        behind = int(git(repo, "rev-list", "--count", f"HEAD..{remote}/{branch}").strip())
+        if behind:
+            pulled = subprocess.run(["git", "-C", str(repo), "pull", "-q", "--no-rebase", "--no-edit",
+                                     remote, branch], capture_output=True, text=True)
+            if pulled.returncode != 0:
+                raise SystemExit(f"Couldn't bring this folder up to date with {remote}/{branch} "
+                                 f"({behind} commit(s) behind); nothing else was done.\n"
+                                 + (pulled.stderr.strip() or pulled.stdout.strip())[:600])
+            print(f"pulled {behind} commit(s) from {remote}/{branch}")
+            program = config.load(args.repo)
+    rendered = sync(program, args.yes)
+    mine = [row[3:] for row in git(repo, "status", "--porcelain", "--", *human_files(program)).splitlines()]
+    files = sorted({*mine, *(path for path in rendered if (repo / path).exists())})
+    gone = [path for path in rendered if not (repo / path).exists()]
+    if files or gone:
+        git(repo, "add", "-A", "--", *files, *gone)
+        staged = git(repo, "diff", "--cached", "--name-only").split()
+        if staged:
+            why = args.message or f"{program.scientist} changed {', '.join(mine) or 'the rendered files'}"
+            git(repo, "commit", "-q", "-m", why, "--", *staged)
+            print(f"committed: {', '.join(staged)}")
+    try:
+        ready(program, remote)
+        tag = approve(program, remote)
+    except NotReady as why:
+        raise SystemExit(f"Committed, but not approved: {why}") from None
+    print(f"approved and pushed {tag}. The service takes it in at its next look.")
+    return 0
+
+
+def cmd_settings(args) -> int:
+    """Every setting in force, and whether program.toml sets it or it is the default."""
+    program = config.load(args.repo)
+    written = tomllib.loads((program.repo / CONFIG).read_text())
+
+    def show(section: str, values: dict) -> None:
+        print(f"[{section}]")
+        for key, value in values.items():
+            source = "program.toml" if key in written.get(section, {}) else "default"
+            print(f"  {key} = {value!r:<40} ({source})")
+
+    show("runs", program.runs)
+    show("service", program.service)
+    show("schedule", program.schedule)
+    for name, host in program.hosts.items():
+        print(f"[hosts.{name}]")
+        for key, value in vars(host).items():
+            if value not in (None, "", {}, []):
+                print(f"  {key} = {value!r}")
+    print(f"\nEdit {program.repo / CONFIG}, then run `program apply --repo {program.repo}`.")
     return 0
 
 
 def cmd_check(args) -> int:
     problems, notes = check_program(config.load(args.repo), args.remote)
+    if (ROOT / ".git").exists() and git(ROOT, "rev-parse", "-q", "--verify",
+                                        "refs/remotes/origin/main", check=False).strip():
+        behind = int(git(ROOT, "rev-list", "--count", "HEAD..origin/main").strip())
+        if behind:  # as of its last fetch: enough to say the template check can't be trusted
+            notes.append(f"RoboRobo in {ROOT} is {behind} commit(s) behind its main branch: "
+                         "what this check says about rendered files is out of date")
     for note in notes:
         print(note)
     if problems:
@@ -229,13 +374,21 @@ def main(argv=None) -> None:
     new.add_argument("--timezone", default="America/New_York")
     new.set_defaults(func=cmd_new)
     for name, func, help_text in (
+            ("apply", cmd_apply, "after editing your files: check, re-render, commit, approve "
+                                 "and push (human only)"),
+            ("settings", cmd_settings, "every setting in force, and where it comes from"),
             ("sync", cmd_sync, "re-render template-owned files"),
             ("approve", cmd_approve, "record approval of human-only files (human only)"),
             ("check", cmd_check, "check that the program's rules held")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--repo", type=Path, default=Path.cwd())
-        if name in ("approve", "check"):
+        if name in ("apply", "approve", "check"):
             p.add_argument("--remote", default="origin")
+        if name in ("apply", "sync"):
+            p.add_argument("--yes", action="store_true",
+                           help="go ahead even where re-rendering removes text (it is shown)")
+        if name == "apply":
+            p.add_argument("-m", "--message", default=None, help="why, for the commit")
         p.set_defaults(func=func)
     pmap = sub.add_parser("map", help="write the program map, an HTML page built from the records")
     pmap.add_argument("--repo", type=Path, default=Path.cwd())

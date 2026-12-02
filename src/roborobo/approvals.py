@@ -82,24 +82,62 @@ def signing_key(program: Program) -> str:
     return f"{words[0]} {words[1]}"
 
 
+class NotReady(Exception):
+    """An approval that can't go ahead yet, with what to do; nothing was changed."""
+
+
+def ready(program: Program, remote: str = "origin") -> None:
+    """Everything an approval needs, checked before anything is written."""
+    if program.repo != program.home:
+        raise NotReady(f"{program.repo} is a line's worktree. Approve in the program's own "
+                       f"folder: add `--repo {program.home}`")
+    branch = git(program.repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    files = human_files(program)
+    dirty = [row[3:] for row in git(program.repo, "status", "--porcelain", "--", *files).splitlines()]
+    if dirty:
+        raise NotReady("these files of yours have changes that aren't committed:\n  "
+                       + "\n  ".join(dirty) + "\nCommit them first (`git add` them, then `git "
+                       "commit`), or run `program apply`, which does it all.")
+    git(program.repo, "fetch", "-q", remote, check=False)
+    known = git(program.repo, "rev-parse", "-q", "--verify", f"refs/remotes/{remote}/{branch}",
+                check=False).strip()
+    if known:
+        behind = int(git(program.repo, "rev-list", "--count", f"HEAD..{remote}/{branch}").strip())
+        if behind:
+            raise NotReady(f"this folder is {behind} commit(s) behind {remote}/{branch} (the "
+                           f"service pushes there). Run `git -C {program.repo} pull` first, or "
+                           "`program apply`, which does it all.")
+
+
 def approve(program: Program, remote: str = "origin", now: datetime | None = None) -> str:
     signing_key(program)
+    ready(program, remote)
     files = human_files(program)
-    dirty = git(program.repo, "status", "--porcelain", "--", *files).strip()
-    if dirty:
-        raise RuntimeError("commit your changes to human-only files before approving:\n" + dirty)
     now = now or datetime.now(UTC)
     by = git(program.repo, "config", "user.name").strip() or "unknown"
     record = {"approved_at": now.isoformat(timespec="seconds"), "by": by,
               "files": manifest(program)}
     (program.repo / APPROVALS).write_text(json.dumps(record, indent=1) + "\n")
     git(program.repo, "add", APPROVALS)
-    git(program.repo, "commit", "-q", "-m", f"Approve human-only files ({len(files)})",
-        "--", APPROVALS)
+    # Approved twice within the second, the record is the same: tag what is there.
+    committed = bool(git(program.repo, "status", "--porcelain", "--", APPROVALS).strip())
+    if committed:
+        git(program.repo, "commit", "-q", "-m", f"Approve human-only files ({len(files)})",
+            "--", APPROVALS)
     tag = TAG_PREFIX + now.strftime(TAG_FORMAT)
     git(program.repo, "tag", "-s", "-m", f"Approval of {len(files)} human-only files by {by}",
         tag)
-    git(program.repo, "push", "-q", remote, "HEAD", f"refs/tags/{tag}")
+    try:
+        git(program.repo, "push", "-q", remote, "HEAD", f"refs/tags/{tag}")
+    except RuntimeError as error:
+        # The remote moved between the check and the push. Leave nothing behind:
+        # an approval commit and tag that never left this folder are a trap.
+        git(program.repo, "tag", "-d", tag)
+        if committed:
+            git(program.repo, "reset", "-q", "--mixed", "HEAD~1")
+            git(program.repo, "checkout", "-q", "--", APPROVALS)
+        raise NotReady(f"the push was refused ({str(error).splitlines()[-1][:160]}). Nothing was "
+                       f"left behind; run `git -C {program.repo} pull` and approve again.") from None
     return tag
 
 
