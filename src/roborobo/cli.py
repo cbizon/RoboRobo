@@ -219,9 +219,8 @@ def cmd_settings(args) -> int:
     show("schedule", program.schedule)
     for name, host in program.hosts.items():
         print(f"[hosts.{name}]")
-        for key, value in vars(host).items():
-            if value not in (None, "", {}, []):
-                print(f"  {key} = {value!r}")
+        for key, value in dict(host).items():
+            print(f"  {key} = {value!r:<40} (program.toml)")
     print(f"\nEdit {program.repo / CONFIG}, then run `program apply --repo {program.repo}`.")
     return 0
 

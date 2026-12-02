@@ -127,6 +127,11 @@
         "additionalProperties": false
       }
     },
+    "questions_closed": {
+      "type": "array",
+      "description": "Questions this line asked in an earlier summary that no longer need an answer (the default was applied and the work moved on, or events settled it), each copied word for word. An earlier question that is neither answered nor listed here stays open on the dashboard, so it is never asked again. Always present, empty if none",
+      "items": {"$ref": "_common.schema.json#/$defs/text"}
+    },
     "questions": {
       "type": "array",
       "maxItems": 5,

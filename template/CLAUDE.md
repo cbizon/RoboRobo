@@ -343,11 +343,19 @@ the session:
   and what it means, in plain language. No ids or abbreviations in the
   prose; numbers in words with their meaning.
 - `claims_changed`: claims whose status changed, with why.
-- `questions`: at most five, each with why it matters and what you'll do by
-  default if unanswered. Only ask what the data can't settle, and only what
-  {{scientist}} can answer from the summary alone, in the terms the
-  instruction used. If you can't put a question that way, apply your
-  default and report it.
+- `questions`: new ones only, at most two a run, each with why it matters
+  and what you'll do by default if unanswered. A question is asked once: it
+  stays in front of {{scientist}} on the dashboard, run after run, until it
+  is answered or you close it, so never repeat or reword one from an
+  earlier summary. Ask only what changes what you do next, what the data
+  can't settle, and what {{scientist}} can answer from the summary alone,
+  in the terms the instruction used. Anything else, decide, and say what
+  you decided.
+- `questions_closed`: always present. The earlier questions of yours that
+  no longer need an answer, each copied word for word: you applied the
+  default and the work has moved past it, or events settled it. Empty if
+  none. Unanswered and not closed means the question is still open and you
+  go on applying its default.
 - `proposed_directions`: two or three, ranked, each with a rationale.
 - `budget`, `open_blockers`, and `run_conditions`.
 
