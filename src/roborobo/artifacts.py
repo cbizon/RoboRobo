@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import os
 import re
 import shlex
@@ -276,6 +277,28 @@ def registered_experiments(program: Program) -> set[str]:
             if row.strip()}
 
 
+def experiment_lines(program: Program) -> dict[str, str]:
+    path = program.repo / "ledger" / "experiments.jsonl"
+    rows = (json.loads(row) for row in path.read_text().splitlines() if row.strip())
+    return {r["experiment_id"]: r.get("line_id") for r in rows if r.get("record") == "registration"}
+
+
+def busy_lines(program: Program) -> set[str]:
+    """Lines with a run in progress under the service (its database, when the
+    check runs inside it): their data folders are still being written."""
+    database = os.environ.get("ROBOROBO_IDS")
+    if not database or not Path(database).exists():
+        return set()
+    conn = sqlite3.connect(database, timeout=60)
+    try:
+        return {row[0] for row in conn.execute(
+            "SELECT line FROM runs WHERE program = ? AND ended IS NULL", (program.name,))}
+    except sqlite3.OperationalError:  # a database without runs (ids only)
+        return set()
+    finally:
+        conn.close()
+
+
 def unrecorded(program: Program, artifacts: dict[str, dict] | None = None) -> list[str]:
     """Paths in the data folder that are not data, scratch, code or
     operational state: the folders and files no artifact covers. Doesn't
@@ -371,6 +394,16 @@ def check(program: Program, records: list[dict]) -> tuple[list[str], list[str]]:
         notes.append("data of experiments registered on another line, not checked here: "
                      + ", ".join(others[:8]))
     missing = [path for path in missing if path not in others]
+    # Nor does a check answer for a line that is running now: its run folder
+    # is half written, and its own check records it when the run ends. On
+    # Dec 2 two lines' merges failed on another line's folder, mid-run.
+    busy, owner = busy_lines(program), experiment_lines(program)
+    running = [path for path in missing
+               if (found := RUN_FOLDER.fullmatch(path)) and owner.get(found[1]) in busy]
+    if running:
+        notes.append("data of lines running now, checked when their runs end: "
+                     + ", ".join(running[:8]))
+    missing = [path for path in missing if path not in running]
     if missing:
         shown = ", ".join(missing[:8]) + (f" and {len(missing) - 8} more" if len(missing) > 8 else "")
         problems.append(f"the data folder has unrecorded data: {shown}. Record data with "

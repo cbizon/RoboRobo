@@ -33,7 +33,7 @@
         "type": "object",
         "required": ["title", "detail"],
         "properties": {
-          "title": {"type": "string", "minLength": 1, "maxLength": 160, "description": "The finding in one plain sentence"},
+          "title": {"type": "string", "minLength": 1, "maxLength": 300, "description": "The finding in one plain sentence"},
           "detail": {"$ref": "_common.schema.json#/$defs/text", "description": "The evidence for it, in a short paragraph"},
           "action": {"$ref": "_common.schema.json#/$defs/text", "description": "What the line should do about it"}
         },
