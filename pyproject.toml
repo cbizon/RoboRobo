@@ -16,6 +16,7 @@ program = "roborobo.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "pytest-xdist>=3.8.0",
 ]
 
 [build-system]
@@ -27,3 +28,6 @@ packages = ["src/roborobo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Each test works in its own temporary folder, so they run in parallel:
+# about four minutes instead of eighteen. `-n0` runs them one by one.
+addopts = "-n auto"

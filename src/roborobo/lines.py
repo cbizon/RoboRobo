@@ -73,9 +73,10 @@ def start(program: Program, line: str) -> tuple[Program | None, str | None]:
     """The line's worktree, brought up to date with main. Returns it, or why
     the line can't start (to pause it)."""
     tree = worktree(program, line)
-    left = dirty(tree.repo)
-    if left:
-        return None, f"{line}'s worktree has uncommitted changes: " + "; ".join(left[:5])
+    if dirty(tree.repo):  # a run that ended without committing: keep its work
+        git(tree.repo, "add", "-A")
+        git(tree.repo, "commit", "-q", "-m", "Unfinished: changes found uncommitted at the start "
+            "of a run, saved by the service so this run can check and finish them")
     main = main_branch(program)
     out = git(tree.repo, "merge", "-q", "--no-edit", main, check=False)
     if dirty(tree.repo):

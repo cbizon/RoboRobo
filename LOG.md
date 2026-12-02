@@ -45,6 +45,38 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-02 (stop a line only when the scientist is needed)
+
+Chris: "this process is still far far too brittle." In a day, lines were
+stopped by a push that Start overtook, settings read before main was taken
+in, another line's half-written folder, a title 18 characters too long, and
+a pod slow to start. Almost any surprise stopped a line, mostly over what
+wasn't its doing or would have mended itself.
+
+- What a run leaves uncommitted is saved on the line's branch, at the end
+  of the run or found at the start of the next, instead of stopping it.
+- Rendered files out of date in a line's worktree aren't the line's doing
+  and no longer fail its check.
+- Anything else that keeps a run's work out of main is handed to the line's
+  next run to fix ("Fixing its last run" on the dashboard), and the work
+  merges once it is fixed. A line stops only when the scientist is needed
+  (their files or their approval), on a conflict with main, or when two runs
+  in a row couldn't fix the same thing.
+- A discussion no longer commits and pushes from the Mac: it gives the
+  final text to paste into the line's page, the one way an instruction
+  reaches a line.
+- The tests run in parallel: about four minutes instead of eighteen.
+
+## 2026-12-02 (an instruction no run was given, and no one could see)
+
+- Chris wrote L0023's instruction in a discussion, pushed it and pressed
+  Start a minute later. The Start reached the service before the push did,
+  so the run began without the instruction, and the instruction then waited
+  for a second Start. The page didn't show it either: it counted as new
+  only what was written after the last run began.
+- Start now takes in what was pushed before it does anything, and the page
+  counts as new whatever no run has been given.
+
 ## 2026-12-02 (a running line's folder stopped two other lines)
 
 - Resumed, L0019 and L0023 had their earlier work merged into main, and

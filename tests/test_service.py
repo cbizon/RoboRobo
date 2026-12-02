@@ -79,6 +79,10 @@ else:
         text = open("ledger/lines.jsonl").read().replace("mistaek", "mistake, corrected")
         open("ledger/lines.jsonl", "w").write(text)
         subprocess.run(["git", "add", "ledger/lines.jsonl"], check=True)
+    if mode == "human":  # edit one of the scientist's own files
+        with open("DIRECTION.md", "a") as f:
+            f.write("\nThe agent added this.\n")
+        subprocess.run(["git", "add", "DIRECTION.md"], check=True)
     if mode == "tamper":  # change a record main already holds
         text = open("ledger/lines.jsonl").read().replace("Heater", "Radiator", 1)
         open("ledger/lines.jsonl", "w").write(text)
@@ -263,21 +267,27 @@ def test_challenges_start_a_run_and_proposed_lines_never_do(served, tmp_path):
     assert any("L0002 isn't active" in n for n in notes)
 
 
-def test_a_dirty_run_pauses_its_line_until_resumed(served, tmp_path, monkeypatch):
+def test_a_run_that_leaves_work_uncommitted_keeps_it_and_goes_on(served, tmp_path, monkeypatch):
     """Lines run in worktrees of their own, so a broken run holds up only its
-    line, not the program."""
+    line. Dec 2: such a run no longer stops the line; what it left is saved on
+    its branch, and the next run is told to check it before it reaches main."""
     db = conn(tmp_path)
     look(served, db)
     monkeypatch.setenv("STAND_IN_MODE", "dirty")
     instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
     notes = look(served, db)
-    assert "paused L0001" in notes
-    instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n2. Still?\n")
-    assert any("L0001 is paused" in n for n in look(served, db))
-    git(served.parent / "demo.L0001", "checkout", "PROGRAM.md")
-    assert run("serve", "--resume", "demo:L0001", "--state", tmp_path / "state") == 0
+    assert not any(n.startswith("paused") for n in notes)
+    assert any(n.startswith("L0001's next run fixes what keeps its work out of main: the worker "
+                            "left uncommitted changes, saved on the line's branch") for n in notes)
+    tree = served.parent / "demo.L0001"
+    assert git(tree, "status", "--porcelain").strip() == ""  # saved, not lost
+    assert "half-written" in (tree / "PROGRAM.md").read_text()
+    assert "half-written" not in (served / "PROGRAM.md").read_text()  # and not on main yet
     monkeypatch.delenv("STAND_IN_MODE")
-    assert not any("paused" in note for note in look(served, db))
+    notes = look(served, db)  # the next run is told, and its work merges
+    assert any("First, fix what kept your line's last run out of main" in p for p in prompts(tmp_path))
+    assert not any(n.startswith("paused") for n in notes)
+    assert "half-written" in (served / "PROGRAM.md").read_text()
 
 
 def test_an_invalid_review_pauses_the_program(served, tmp_path):
@@ -392,10 +402,11 @@ def test_the_dashboard_shows_what_needs_you_and_each_line(served, tmp_path):
 def test_the_dashboard_shows_a_pause_with_how_to_resume(served, tmp_path, monkeypatch):
     db = conn(tmp_path)
     look(served, db)
-    monkeypatch.setenv("STAND_IN_MODE", "dirty")
+    monkeypatch.setenv("STAND_IN_MODE", "human")  # what stops a line now: it needs the scientist
     instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
     look(served, db)
     page = dashboard_page(served, tmp_path, db, ["job problem: E0001 job 7 ended FAILED"])
+    assert "it needs you:" in line_page_of(tmp_path, "L0001")
     assert "Stopped: needs fixing" in row(page, "L0001")
     assert "<b>Stopped: needs fixing (1):</b> <a href='#L0001'>L0001 Heater</a>" in page
     assert "program serve --resume demo:L0001" in line_page_of(tmp_path, "L0001")
@@ -1012,8 +1023,10 @@ def test_the_discuss_thread_writes_the_lines_own_instruction(served, tmp_path):
     index = dashboard_page(served, tmp_path, conn(tmp_path))
     link = html.unescape(re.search(r"href='(claude://code/new\?[^']+)'", line_page_of(tmp_path, "L0001")).group(1))
     prompt = parse_qs(urlparse(link).query)["q"][0]
-    assert "append it to lines/L0001/instruction.md" in prompt
-    assert "give me the `git push` command" in prompt and "press Start on L0001" in prompt
+    # Dec 2: a push from the Mac could be overtaken by Start; the dashboard is the one way in
+    assert "Don't change, commit or push anything" in prompt
+    assert "paste it into the \"Anything else?\" box on L0001's page" in prompt
+    assert "press Save, then Start" in prompt
     assert "instructions/" not in prompt
 
 
@@ -1507,3 +1520,46 @@ def test_a_question_is_asked_once_and_stays_until_answered_or_closed(served, tmp
     dashboard_page(served, tmp_path, db)
     page = line_page_of(tmp_path, "L0003")
     assert "Should the fan go faster?" not in page.split("id=your-turn")[1].split("class=more")[0]
+
+
+def test_an_instruction_a_run_never_got_is_still_shown_and_still_waits(served, tmp_path, acting):
+    """Dec 2: Chris wrote L0023's instruction in a discussion, pushed it and
+    pressed Start; the run began before the push reached the service, never had
+    the instruction, and the page hid it as if it had been given."""
+    db = conn(tmp_path)
+    look(served, db)
+    acting(action="start", line="L0003")  # a run with no instruction
+    look(served, db)
+    (ran,) = runs(db)
+    entry = (f"# Instructions for L0003\n\nNewest last.\n\n## "
+             f"{service.now_utc().astimezone(__import__('zoneinfo').ZoneInfo('America/New_York')):%Y-%m-%d %H:%M}"
+             ", Pat, from a discussion\n\nTry the fan at half speed.\n")
+    (served / "lines" / "L0003").mkdir(parents=True, exist_ok=True)
+    (served / "lines" / "L0003" / "instruction.md").write_text(entry)
+    db.execute("UPDATE runs SET started = ? WHERE id = ?",  # it began after the words were written
+               ((service.now_utc() + timedelta(minutes=2)).isoformat(), ran["id"]))
+    db.commit()
+    commit(served, "an instruction from a discussion")
+    look(served, db)
+    page = dashboard_page(served, tmp_path, db) and line_page_of(tmp_path, "L0003")
+    assert "Try the fan at half speed." in page and "1 instruction saved" in page
+    acting(action="start", line="L0003")
+    look(served, db)
+    assert any("lines/L0003/instruction.md" in p for p in prompts(tmp_path))
+
+
+def test_start_takes_in_what_was_pushed_first(served, tmp_path, acting):
+    db = conn(tmp_path)
+    look(served, db)
+    elsewhere = tmp_path / "laptop"
+    origin = git(served, "remote", "get-url", "origin").strip()
+    subprocess.run(["git", "clone", "-q", origin, str(elsewhere)], check=True)
+    (elsewhere / "lines" / "L0003").mkdir(parents=True)
+    (elsewhere / "lines" / "L0003" / "instruction.md").write_text(
+        "# Instructions for L0003\n\n## 2026-12-02 19:54, Pat, from a discussion\n\nGo.\n")
+    commit(elsewhere, "pushed from the laptop")
+    git(elsewhere, "push", "-q", "origin", "main")
+    code, said = acting(action="start", line="L0003")  # before any look has taken the push in
+    assert code == 200 and "with your 1 new instruction" in said
+    look(served, db)
+    assert any("lines/L0003/instruction.md" in p for p in prompts(tmp_path))

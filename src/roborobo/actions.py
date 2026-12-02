@@ -49,7 +49,7 @@ from roborobo.mapview import fold_lines
 from roborobo.records import next_id, schema_errors
 
 LINE = re.compile(r"L\d{4}")
-MAX_TEXT = 8000
+MAX_TEXT = 20000  # a long instruction from a discussion is pasted in whole
 
 
 # Set by an action so the service looks now instead of at its next poll.
@@ -325,6 +325,14 @@ def start(state: Path, program: Program, lid: str) -> str:
     line = line_of(program, lid)
     if line.get("status", "active") != "active":
         raise Refused(f"{lid} is {line.get('status')}; make it active first")
+    # Take in what was pushed (an instruction written in a discussion, pushed a
+    # moment before Start): Start covers everything said before it. On Dec 2 a
+    # Start overtook the push, the run went without the instruction, and the
+    # instruction waited for another Start that nobody knew was needed.
+    with lines.MERGE_LOCK:
+        problem = service.sync(program)
+    if problem:
+        raise Refused(f"couldn't take in what was pushed, so nothing started: {problem}")
     conn = service.connect(state / "service.db")
     try:
         # Pick up an instruction pushed since the last look, so Start covers it.
