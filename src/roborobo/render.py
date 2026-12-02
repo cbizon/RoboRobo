@@ -38,9 +38,9 @@ def settings(program: Program) -> str:
              "Bash(git push:*)", "Bash(git tag:*)", "Bash(git commit --amend:*)",
              "Bash(git rebase:*)", "Bash(git reset --hard:*)",
              "Bash(program approve:*)", "Bash(uv run program approve:*)",
-             "Bash(uv run --project * program approve:*)",
+             "Bash(uv run --project * program approve *)", "Bash(uv run --project * program approve)",
              "Bash(program apply:*)", "Bash(uv run program apply:*)",
-             "Bash(uv run --project * program apply:*)"]
+             "Bash(uv run --project * program apply *)", "Bash(uv run --project * program apply)"]
     allow = ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]
     extra = [str(Path(program.data_dir).expanduser().resolve()), str(ROOT)]
     return json.dumps({"permissions": {"allow": allow, "deny": deny,

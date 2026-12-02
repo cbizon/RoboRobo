@@ -259,3 +259,27 @@ def test_a_line_is_held_to_the_ids_it_was_handed(parallel, tmp_path, monkeypatch
     held = [row for row in __import__("sqlite3").connect(ids).execute(
         "SELECT number, holder FROM issued WHERE letter = 'E' ORDER BY number")]
     assert held == [(1, "demo.L0003"), (2, "demo"), (3, "demo")]
+
+
+def test_a_settings_change_on_main_reaches_a_lines_next_run(parallel, tmp_path, monkeypatch):
+    """Dec 2: five lines were stopped as "needs fixing" after Chris raised
+    worker_minutes. Each run read its settings before main was merged into its
+    branch, so it ran with the old limit and its check rendered the brief from
+    the old settings, which no longer matched the files."""
+    from roborobo import night
+    db = conn(tmp_path)
+    look(parallel, db)
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n")
+    look(parallel, db)  # the line's branch exists, with the old settings
+    toml = parallel / "program.toml"
+    toml.write_text(toml.read_text().replace("worker_minutes = 1", "worker_minutes = 2"))
+    assert run("apply", "--yes", "--repo", parallel, "-m", "longer runs") == 0
+    minutes = []
+    real = night.run_agent
+    monkeypatch.setattr(night, "run_agent", lambda program, prompt, m, log, role="agent", model=None:
+                        (minutes.append((role, m)), real(program, prompt, m, log, role, model))[1])
+    instruct(parallel, "## L0001 Heater\n\n1. And now?\n")
+    notes = look(parallel, db)
+    assert not any("paused" in n for n in notes), notes
+    assert json.loads(runs(db)[-1]["problems"]) == []
+    assert ("agent", 2.0) in minutes  # the run had the new limit

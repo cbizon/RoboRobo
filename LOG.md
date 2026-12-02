@@ -45,6 +45,16 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-02 (five lines stopped after a settings change)
+
+- After Chris raised worker_minutes to 120, five of sequel's lines were
+  stopped as "needs fixing": "CLAUDE.md differs from RoboRobo's template".
+  A run read its settings from the line's worktree before main was merged
+  into it, so a branch older than the change ran with the old limit, and
+  its check rendered the brief from the old settings, which no longer
+  matched the files the merge had brought. Settings are read again after
+  the merge, and the check after a run reads them as they are then.
+
 ## 2026-12-01 (a question is asked once)
 
 - Every run could ask five questions and re-asked the ones still
