@@ -652,6 +652,32 @@ def unfiled(conn: sqlite3.Connection, program: Program, lid: str) -> list[dict]:
             for row in rows]
 
 
+CARRIED = 8  # summaries back that an open question is carried from
+
+
+def open_questions(program: Program, lid: str, summary: tuple[str, dict]) -> list[dict]:
+    """The latest run's questions, then those of earlier runs still open: a
+    question is asked once and stays until it is answered or the line closes
+    it (``questions_closed``). Runs from before lines closed their questions
+    aren't reached back into; they re-asked what they still wanted."""
+    history = line_documents_by_kind(program)[0].get(lid, [])
+    if not history or history[-1][0] != summary[0]:
+        history = [summary]
+    same = lambda text: " ".join(str(text).split())  # noqa: E731
+    found, seen, closed = [], set(), set()
+    for rel, doc in reversed(history[-CARRIED:]):
+        if rel != summary[0] and "questions_closed" not in doc:
+            break  # an older kind of summary: it and what came before aren't carried
+        for question in doc.get("questions", []):
+            key = same(question["question"])
+            if key not in seen and key not in closed:
+                seen.add(key)
+                found.append(question if rel == summary[0]
+                             else {**question, "asked_in": Path(rel).stem})
+        closed |= {same(text) for text in doc.get("questions_closed", [])}
+    return found
+
+
 def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
               summary: tuple[str, dict] | None) -> dict:
     """What the line is waiting to hear and what it has been told since its
@@ -680,12 +706,15 @@ def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
 
     new = [entry for entry in instruction_entries(program, lid) if is_new(entry)] \
         + unfiled(conn, program, lid)
-    asked = summary[1].get("questions", []) if summary and summarised >= answered_after(program) \
-        else []
+    asked = open_questions(program, lid, summary) \
+        if summary and summarised >= answered_after(program) else []
     same = lambda text: " ".join(str(text).split())  # noqa: E731
+    ever = {same(e["question"]) for e in instruction_entries(program, lid) if e["question"]}
     questions = []
     for question in asked:
         answers = [e for e in new if same(e["question"]) == same(question["question"])]
+        if not answers and same(question["question"]) in ever:
+            continue  # answered before, and a run has had the answer since
         questions.append((question, answers[-1] if answers else None))
     asked_texts = {same(question["question"]) for question in asked}
     others = [e for e in new if same(e["question"]) not in asked_texts or not e["question"]]
@@ -971,8 +1000,24 @@ def discuss_link(program: Program, lid: str, name: str, latest: str | None,
     return (f"claude://code/new?folder={quote(str(program.repo))}&q={quote(prompt)}")
 
 
+_DOCUMENTS: dict[str, tuple[tuple, tuple[dict, dict]]] = {}
+
+
 def line_documents_by_kind(program: Program) -> tuple[dict, dict]:
-    """Every session summary and review per line, oldest first by file name."""
+    """Every session summary and review per line, oldest first by file name.
+    Read again only when a file was added or changed."""
+    files = [path for folder in ("sessions", "reviews")
+             for path in (program.repo / folder).glob("*.json")]
+    mark = (len(files), max((path.stat().st_mtime_ns for path in files), default=0))
+    kept = _DOCUMENTS.get(str(program.repo))
+    if kept and kept[0] == mark:
+        return kept[1]
+    found = _read_documents(program)
+    _DOCUMENTS[str(program.repo)] = (mark, found)
+    return found
+
+
+def _read_documents(program: Program) -> tuple[dict, dict]:
     out = {}
     for folder, schema in (("sessions", "session-summary.schema.json"),
                            ("reviews", "review.schema.json")):
@@ -1320,7 +1365,9 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
             box = form(program, "instruct", "Save answer", lid,
                        "<textarea name=text required placeholder='Your answer. Saving starts "
                        "nothing.'></textarea>", question=question["question"], anchor="your-turn")
-            head = (f"<b>Question {number} of {len(turn['questions'])}.</b> "
+            carried = (f" <span class=meta>(asked in {esc(question['asked_in'])}, still open)"
+                       "</span>" if question.get("asked_in") else "")
+            head = (f"<b>Question {number} of {len(turn['questions'])}.</b>{carried} "
                     f"{m(question['question'])}<br><span class=meta>Why it matters: "
                     f"{m(question['why_it_matters'])}<br>If you don't answer: "
                     f"{m(question['default_if_unanswered'])}</span>")

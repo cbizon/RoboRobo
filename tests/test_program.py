@@ -697,10 +697,11 @@ def test_apply_does_the_whole_change_in_one_go(program, tmp_path, capsys):
 
 def test_settings_show_what_is_in_force_and_where_it_comes_from(program, capsys):
     with (program / "program.toml").open("a") as f:
-        f.write("\n[service]\nmax_parallel_lines = 4\n")
+        f.write("\n[service]\nmax_parallel_lines = 4\n" + HATTERAS)  # a host too: it crashed on one
     capsys.readouterr()
     assert run("settings", "--repo", program) == 0
     out = capsys.readouterr().out
+    assert "[hosts.hatteras]" in out and "slots = 1" in out and "workdir = '/w'" in out
     assert "worker_minutes = 60" in out and "(default)" in out.split("worker_minutes = 60")[1].splitlines()[0]
     assert "(program.toml)" in out.split("max_parallel_lines = 4")[1].splitlines()[0]
     assert "max_runs_per_line_per_day = 3" in out and "min_minutes_between_runs = 60" in out

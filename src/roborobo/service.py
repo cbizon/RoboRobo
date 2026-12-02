@@ -448,7 +448,7 @@ def tree_line(tree: Program) -> str:
 
 
 def prompts(program: Program, line: str, stem: str, events: list,
-            tree: Program | None = None) -> tuple[str, str, list[str]]:
+            tree: Program | None = None, still_open: list[str] = ()) -> tuple[str, str, list[str]]:
     tree = tree or program
     reasons = [e["detail"] for e in events]
     instruction = next((e["detail"] for e in reversed(events) if e["kind"] == "instruction"),
@@ -477,6 +477,12 @@ def prompts(program: Program, line: str, stem: str, events: list,
     followed = instruction or "none: started by the service for " + ", ".join(
         sorted({e["kind"] for e in events}))
     worker.append(f'Set "instruction" in the summary to "{followed}".')
+    if still_open:
+        worker.append(
+            f"{program.scientist} can already see these questions of yours from earlier runs, "
+            "unanswered: " + " ".join(f"({n}) {text}" for n, text in enumerate(still_open, 1))
+            + " Do not ask them again. Keep applying the default you gave for each; put in "
+            "`questions_closed`, word for word, any that no longer needs an answer.")
     checker = (f"Check line {line}'s run of the {program.name} research program. "
                f"{where(program, tree)}. Read scheduled/line-checker.md and follow it for "
                f"sessions/{stem}.json, and write your review to reviews/{stem}.json.")
@@ -513,7 +519,10 @@ def begin(conn, program: Program, item: Due, at: datetime) -> Started | str:
     count = conn.execute("SELECT COUNT(*) FROM runs WHERE program = ? AND line = ? AND day = ?",
                          (program.name, item.line, day.isoformat())).fetchone()[0]
     stem = f"{day.isoformat()}-{item.line}" + (f"-{count + 1}" if count else "")
-    worker, checker, reasons = prompts(program, item.line, stem, item.events, tree)
+    history = dashboard.line_documents_by_kind(program)[0].get(item.line, [])
+    turn = dashboard.your_turn(conn, program, item.line, history[-1]) if history else None
+    still_open = [q["question"] for q, answer in turn["questions"] if not answer] if turn else []
+    worker, checker, reasons = prompts(program, item.line, stem, item.events, tree, still_open)
     cur = conn.execute("INSERT INTO runs (program, line, day, stem, started, reasons) "
                        "VALUES (?, ?, ?, ?, ?, ?)",
                        (program.name, item.line, day.isoformat(), stem, at.isoformat(),

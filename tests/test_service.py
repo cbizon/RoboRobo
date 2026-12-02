@@ -1464,3 +1464,46 @@ def test_answering_a_line_that_is_running(served, tmp_path, acting):
     assert again["line"] == "L0001" and again["stem"] != "2026-12-01-L0001"
     assert "Go higher next time." in git(served, "show", "origin/main:lines/L0001/instruction.md")
     assert any("Your instruction is lines/L0001/instruction.md" in p for p in prompts(tmp_path))
+
+
+def test_a_question_is_asked_once_and_stays_until_answered_or_closed(served, tmp_path, acting):
+    """Chris, Dec 1: "Unanswered questions are carried forward once, not
+    re-asked by every run." 27 questions on Nov 30, 21 on Dec 1."""
+    def summary(day, questions, **more):
+        doc = {"date": day, "line_id": "L0003", "instruction": "none", "headline": f"The run of {day}.",
+               "experiments": [], "claims_changed": [], "budget": {}, "open_blockers": [],
+               "questions": [{"question": q, "why_it_matters": "It decides the next run.",
+                              "default_if_unanswered": "Keep it where it is."} for q in questions],
+               "proposed_directions": [{"direction": "Keep going.", "rationale": "No reason to stop."}],
+               **more}
+        (served / "sessions" / f"{day}-L0003.json").write_text(json.dumps(doc))
+        commit(served, f"the run of {day}")
+
+    db = conn(tmp_path)
+    summary("2026-11-15", ["An old question, from before questions were carried?"])
+    summary("2026-11-16", ["Should the fan go faster?", "Should the lid stay on?"], questions_closed=[])
+    summary("2026-11-17", ["Is a second fan worth trying?"], questions_closed=["Should the lid stay on?"])
+    assert run("check", "--repo", served) == 0
+    dashboard_page(served, tmp_path, db)
+    page = line_page_of(tmp_path, "L0003")
+    assert "<b>Question 1 of 2.</b> Is a second fan worth trying?" in page  # the new one
+    assert "(asked in 2026-11-16-L0003, still open)</span> Should the fan go faster?" in page
+    assert "Should the lid stay on?" not in page.split("id=your-turn")[1].split("class=more")[0]  # closed
+    assert "An old question" not in page.split("id=your-turn")[1].split("class=more")[0]
+
+    # the next run is told what is still open, so it doesn't ask again
+    from roborobo import dashboard
+    prog = config.load(served)
+    turn = dashboard.your_turn(db, prog, "L0003", dashboard.line_documents_by_kind(prog)[0]["L0003"][-1])
+    still = [q["question"] for q, answer in turn["questions"] if not answer]
+    worker, _, _ = service.prompts(prog, "L0003", "2026-11-18-L0003", [], still_open=still)
+    assert "Do not ask them again." in worker and "(2) Should the fan go faster?" in worker
+
+    # answered: it shows as answered until a run has had the answer, then it is gone
+    acting(action="instruct", line="L0003", text="Yes, a notch.", question="Should the fan go faster?")
+    assert "✓ You answered:</span> Yes, a notch." in line_page_of(tmp_path, "L0003")
+    acting(action="start", line="L0003")
+    look(served, db)
+    dashboard_page(served, tmp_path, db)
+    page = line_page_of(tmp_path, "L0003")
+    assert "Should the fan go faster?" not in page.split("id=your-turn")[1].split("class=more")[0]

@@ -45,6 +45,16 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-01 (a question is asked once)
+
+- Every run could ask five questions and re-asked the ones still
+  unanswered, because only the latest run's questions were shown: 27
+  questions on Nov 30, 21 on Dec 1. A question now stays on the line's
+  page from the run that asked it until it is answered or the line closes
+  it (`questions_closed` in the summary), so a run asks only what is new,
+  two at most. The service tells each run which of its questions are
+  still open, so it doesn't repeat them.
+
 ## 2026-12-01 (changing one setting was brittle)
 
 Chris raised a line's time limit from 60 to 120 minutes: one line of
