@@ -31,9 +31,13 @@ from pathlib import Path
 
 ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 POLL_SECONDS = 10
-# A run whose container hasn't started by then won't (a quota, an image it
-# can't pull): fail it, saying so, rather than wait out its time limit.
-POD_START_SECONDS = 300
+# A run whose container hasn't started by then won't (an image it can't
+# pull): fail it, saying so, rather than wait out its time limit.
+POD_START_SECONDS = 600
+# A pod the namespace's quota refuses is made once others end: the namespace
+# is shared, and on Dec 2 runs failed while another program's nightly job held
+# the room for a few minutes. Wait longer for that, then fail, saying so.
+QUOTA_WAIT_SECONDS = 2700
 
 
 class APIError(RuntimeError):
@@ -216,11 +220,13 @@ def run(settings: Settings, name: str, command: list[str], workdir: str, minutes
             if status.get("succeeded") or status.get("failed"):
                 break
             if clock() - started > POD_START_SECONDS:
-                stuck = not_started(request(settings, "GET", pods_path)["items"])
-                if stuck:
+                pods = request(settings, "GET", pods_path)["items"]
+                stuck = not_started(pods)
+                limit = POD_START_SECONDS if pods else QUOTA_WAIT_SECONDS
+                if stuck and clock() - started > limit:
                     log.parent.mkdir(parents=True, exist_ok=True)
                     log.write_text("")
-                    return (f"its pod didn't start within {POD_START_SECONDS // 60} minutes "
+                    return (f"its pod didn't start within {limit // 60} minutes "
                             f"({stuck}; see `kubectl describe job {name}`)")
             sleep(POLL_SECONDS)
         pods = request(settings, "GET", pods_path)["items"]

@@ -45,6 +45,14 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-02 (agent pods waiting for room)
+
+- Two runs failed because their pods didn't start within 5 minutes. The
+  namespace on Sterling is shared, and its scratch-disk quota leaves room
+  for about five agent pods while the other programs' pods run; another
+  program's nightly job took some of it. A pod the quota refuses now waits
+  up to 45 minutes for room; one that is created but doesn't start waits 10.
+
 ## 2026-12-02 (five lines stopped after a settings change)
 
 - After Chris raised worker_minutes to 120, five of sequel's lines were

@@ -204,7 +204,8 @@ def test_a_pod_that_never_starts_fails_the_run(tmp_path):
     ticks = iter(range(0, 10000, 100))
     problem = kube.run(settings(stand_in.url), "roborobo-x", ["claude"], "/repo", 60, "tok",
                        tmp_path / "worker.log", sleep=lambda s: None, clock=lambda: next(ticks))
-    assert "its pod didn't start within 5 minutes (no pod was created" in problem
+    # Dec 2: refused by a shared namespace's quota for a few minutes; it waits 45 for room
+    assert "its pod didn't start within 45 minutes (no pod was created" in problem
     assert "kubectl describe job roborobo-x" in problem
     assert stand_in.deleted == ["roborobo-x"]
 
