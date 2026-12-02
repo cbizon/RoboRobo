@@ -3,6 +3,8 @@ deleting, fetching to look at, and inputs from earlier jobs. Uses the
 stand-in cluster from test_cluster."""
 
 import json
+import sqlite3
+from pathlib import Path
 import subprocess
 
 from test_cluster import git, isolated_git, program, run, slurm, tools  # noqa: F401
@@ -297,3 +299,24 @@ def test_an_updated_record_can_correct_the_experiment():
     assert schema_errors(fixed, "artifact.schema.json") == []
     state = artifacts.fold([created, fixed])["A0001"]
     assert (state["experiment_id"], state["line_id"]) == ("E0171", "L0020")
+
+
+def test_a_running_lines_folder_does_not_fail_another_lines_merge(program, tmp_path, monkeypatch):
+    """Dec 2: L0019 and L0023 were stopped because main, with their work
+    merged, had an unrecorded folder: another line's, written by its run in
+    progress. A line running now answers for its own folder when it ends."""
+    make(data(program) / "runs" / "E0001" / "partial.log")  # E0001 is L0001's
+    problems, _ = artifact_check(program)
+    assert any("unrecorded data: runs/E0001/" in p for p in problems)  # not running: a problem
+    database = tmp_path / "service.db"
+    conn = sqlite3.connect(database)
+    conn.execute("CREATE TABLE runs (program TEXT, line TEXT, ended TEXT)")
+    conn.execute("INSERT INTO runs VALUES ('demo', 'L0001', NULL)")
+    conn.commit()
+    monkeypatch.setenv("ROBOROBO_IDS", str(database))
+    problems, notes = artifact_check(program)
+    assert problems == []
+    assert notes == ["data of lines running now, checked when their runs end: runs/E0001/"]
+    conn.execute("UPDATE runs SET ended = 'now'")
+    conn.commit()
+    assert any("runs/E0001/" in p for p in artifact_check(program)[0])  # the run over: it counts

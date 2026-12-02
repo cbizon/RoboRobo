@@ -45,6 +45,17 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-02 (a running line's folder stopped two other lines)
+
+- Resumed, L0019 and L0023 had their earlier work merged into main, and
+  the check on main found an unrecorded run folder: L0016's, half written
+  by its run in progress. The data check now leaves a folder alone while
+  the line it belongs to is running (the service's database says which);
+  that line's own check records it when the run ends.
+- A checker wrote a finding title of 178 characters, over the 160 the
+  schema allowed, and L0021's merge failed on it. A long sentence is a
+  style problem, not a broken record: the limit is now 300.
+
 ## 2026-12-02 (agent pods waiting for room)
 
 - Two runs failed because their pods didn't start within 5 minutes. The
