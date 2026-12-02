@@ -684,10 +684,25 @@ def your_turn(conn: sqlite3.Connection, program: Program, lid: str,
     last run: ``questions`` pairs each question of the latest run with the
     scientist's answer to it (or None), ``others`` is everything else said
     since."""
-    last = conn.execute("SELECT started FROM runs WHERE program = ? AND line = ? "
-                        "ORDER BY id DESC", (program.name, lid)).fetchone()
+    # What counts as new is what no run has been given, not what was written
+    # after the last run began: on Dec 2 a run started a minute after Chris
+    # wrote, before his words reached the service, so it never had them, and
+    # the page then hid them as if it had.
+    received = conn.execute(
+        "SELECT runs.started FROM events JOIN runs ON runs.id = events.run WHERE "
+        "events.program = ? AND events.line = ? AND events.kind = 'instruction' AND "
+        "events.status = 'done' ORDER BY runs.id DESC", (program.name, lid)).fetchone()
     summarised = committed(program, summary[0]) if summary else 0
-    since = datetime.fromisoformat(last["started"]).timestamp() if last else summarised
+    seen = conn.execute("SELECT 1 FROM events WHERE program = ? AND line = ? AND kind = "
+                        "'instruction' AND status = 'seen'", (program.name, lid)).fetchone()
+    if received:
+        since = datetime.fromisoformat(received["started"]).timestamp()
+    elif seen:  # given before the service kept track (the night runner): go by the last run
+        last = conn.execute("SELECT started FROM runs WHERE program = ? AND line = ? "
+                            "ORDER BY id DESC", (program.name, lid)).fetchone()
+        since = datetime.fromisoformat(last["started"]).timestamp() if last else summarised
+    else:  # no run has ever been given this line's instruction
+        since = 0
     path = program.repo / "lines" / lid / "instruction.md"
     written = committed(program, path.relative_to(program.repo).as_posix()) \
         if path.is_file() else 0
@@ -756,6 +771,12 @@ def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                            "ended IS NULL ORDER BY id DESC", (name, lid)).fetchone()
     if running:
         return "running", "Running", f"run {running['stem']} since {local(program, running['started'])}"
+    repair = conn.execute("SELECT detail FROM events WHERE program = ? AND line = ? AND kind = "
+                          "'repair' AND status = 'pending'", (name, lid)).fetchone()
+    if repair:
+        return "queued", "Fixing its last run", (
+            "its last run's work waits on its branch, out of main, until the next run fixes: "
+            + mapview.short(repair["detail"], 220))
     events = conn.execute("SELECT kind, status FROM events WHERE program = ? AND line = ? AND "
                           "status IN ('pending', 'held')", (name, lid)).fetchall()
     if any(e["kind"] == "start" for e in events):
@@ -990,13 +1011,11 @@ def discuss_link(program: Program, lid: str, name: str, latest: str | None,
             reads.append(f"reviews/{latest}.json")
     prompt = (f"Run `git pull` first. Then let's discuss line {lid} ({name}) of the "
               f"{program.name} research program. Read {', '.join(reads)} and wait for my "
-              "questions. If we settle on an instruction, show me its exact text first. When I "
-              f"say yes, append it to lines/{lid}/instruction.md as a new entry at the end, "
-              "under a heading `## <date> <time>, " + program.scientist + ", from a discussion` "
-              "(create the file with a `# Instructions for " + lid + "` title if it doesn't "
-              "exist), commit only that file, and give me the `git push` command to run: you "
-              "can't push from here. Then tell me to press Start on " + lid + " on the dashboard "
-              "when I'm ready; nothing runs until I do.")
+              "questions. Don't change, commit or push anything in this folder. If we settle "
+              "on an instruction, give me its final text in one block I can copy, and tell me "
+              f"to paste it into the \"Anything else?\" box on {lid}'s page on the dashboard, "
+              "press Save, then Start when I'm ready. That is the one way an instruction reaches "
+              "the line, so nothing can be lost between a push and Start.")
     return (f"claude://code/new?folder={quote(str(program.repo))}&q={quote(prompt)}")
 
 

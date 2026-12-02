@@ -84,8 +84,9 @@ def test_a_merge_that_breaks_main_is_undone(parallel, tmp_path, monkeypatch):
     monkeypatch.setenv("STAND_IN_MODE", "register")
     both_lines(parallel)
     notes = look(parallel, db)
-    paused = [n for n in notes if n.startswith("paused L")]
-    assert len(paused) == 1 and "fails program check, so the merge was undone" in paused[0]
+    # Dec 2: the line whose merge was undone isn't stopped; its next run renumbers
+    assert not any(n.startswith("paused L") for n in notes)
+    assert any("next run fixes what keeps its work out of main" in n and "E0001" in n for n in notes)
     registered = (parallel / "ledger" / "experiments.jsonl").read_text().count('"E0001"')
     assert registered == 1
     assert check_program(config.load(parallel))[0] == []
@@ -213,7 +214,7 @@ def test_a_run_may_correct_records_it_wrote_before_they_merge(parallel, tmp_path
     notes = look(parallel, db)
     tampered = runs(db)[-1]
     assert "record(s) that main already holds" in tampered["problems"]
-    assert any(n.startswith("paused L0003") for n in notes)
+    assert any(n.startswith("L0003's next run fixes") for n in notes)  # kept out of main
     assert "Radiator" not in (parallel / "ledger" / "lines.jsonl").read_text()
 
 
@@ -247,7 +248,7 @@ def test_a_line_is_held_to_the_ids_it_was_handed(parallel, tmp_path, monkeypatch
     notes = look(parallel, db)
     (ran,) = runs(db)
     assert "E0001 wasn't handed to this line by `program next-id E`" in ran["problems"]
-    assert any(n.startswith("paused L0001") for n in notes)
+    assert any(n.startswith("L0001's next run fixes") for n in notes)  # renumbers, not stops
     assert "E0001" not in (parallel / "ledger" / "experiments.jsonl").read_text()  # not on main
 
     instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n\n## L0003 Fan\n\n1. Does the fan matter?\n")
@@ -283,3 +284,26 @@ def test_a_settings_change_on_main_reaches_a_lines_next_run(parallel, tmp_path, 
     assert not any("paused" in n for n in notes), notes
     assert json.loads(runs(db)[-1]["problems"]) == []
     assert ("agent", 2.0) in minutes  # the run had the new limit
+
+
+def test_a_line_stops_only_when_the_scientist_is_needed(parallel, tmp_path, monkeypatch):
+    """Dec 2, Chris: "this process is still far far too brittle." A problem a
+    line can fix goes to its next run; a second run in a row that can't fix it,
+    or a change to the scientist's own files, stops the line, saying why."""
+    db = conn(tmp_path)
+    look(parallel, db)
+    monkeypatch.setenv("STAND_IN_MODE", "tamper")  # changes a record main holds: fixable
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n")
+    notes = look(parallel, db)
+    assert any(n.startswith("L0001's next run fixes") for n in notes)
+    from roborobo import dashboard
+    dashboard.write(tmp_path / "state", db, [config.load(parallel)], {"demo": notes}, {})
+    page = (tmp_path / "state" / "dashboard" / "demo" / "lines" / "L0001.html").read_text()
+    assert "Fixing its last run" in page and "out of main, until the next run fixes" in page
+    notes = look(parallel, db)  # the next run tampers again: two in a row
+    assert any(n.startswith("paused L0001: two runs in a row couldn't fix") for n in notes), notes
+
+    monkeypatch.setenv("STAND_IN_MODE", "human")  # edits the scientist's own file: needs them
+    instruct(parallel, "## L0001 Heater\n\n1. Is it the heater?\n\n## L0003 Fan\n\n1. Does the fan matter?\n")
+    notes = look(parallel, db)
+    assert any(n.startswith("paused L0003: it needs you:") and "approv" in n for n in notes)

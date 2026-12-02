@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from roborobo import ROOT, actions, cluster, config, dashboard, lines, render, service_api
+from roborobo import ROOT, actions, cluster, config, dashboard, lines, night, render, service_api
 from roborobo.config import Program
 from roborobo.gitutil import committed_at, git
 from roborobo.mapview import fold_lines
@@ -461,6 +461,11 @@ def prompts(program: Program, line: str, stem: str, events: list,
               "another line wrote. To be started again at a time you choose "
               "(to collect a job, say), run `program wake --line " + line + " --in-minutes N "
               "--reason ...`."]
+    repairs = [e["detail"] for e in events if e["kind"] == "repair"]
+    if repairs:
+        worker.append("First, fix what kept your line's last run out of main (its work is on "
+                      "this branch, unmerged): " + " ".join(repairs) + " Run `program check` "
+                      "until it passes, then carry on.")
     if instruction and instruction.startswith("lines/"):
         worker.append(f"Your instruction is {instruction}, this line's own. If an earlier run "
                       "already answered it, deal only with what is new.")
@@ -566,14 +571,42 @@ def end(conn, program: Program, started: Started, result, go_on: bool) -> list[s
              f"review {result.review or 'none'}"
              + (f"; problems: {'; '.join(result.problems)}" if result.problems else "")]
     if not go_on:
-        pause_line(conn, program, line, f"its run {started.stem} left the line's worktree in a "
-                                        "state the next run can't start from; see its logs")
-        return notes + [f"paused {line}"]
+        return notes + hand_on(conn, program, started,
+                               [p for p in result.problems if "wrote no" not in p])
     problem = lines.finish(program, line)
-    if problem:
+    if problem and problem.startswith("merging"):  # a conflict with main
         pause_line(conn, program, line, problem)
         return notes + [f"paused {line}: {problem}"]
+    if problem:  # main with the line's work failed its check; the merge was undone
+        found = problem.split("so the merge was undone: ", 1)[-1].split("; ")
+        return notes + hand_on(conn, program, started, found)
     return notes
+
+
+def hand_on(conn, program: Program, started: Started, problems: list[str]) -> list[str]:
+    """What keeps a run's work out of main. The line keeps going: its next run
+    is told to fix it, and the work merges once it is fixed. Only what the
+    scientist must resolve (their files, their approval), or a second run in a
+    row that couldn't fix it, stops the line. Lines used to stop at almost
+    anything, mostly over what wasn't theirs or would mend itself."""
+    line = started.item.line
+    problems = problems or ["its work couldn't be merged into main; see its logs"]
+    human = [p for p in problems if night.needs_human(p)]
+    if human:
+        reason = ("it needs you: " + "; ".join(human[:3]) + ". Its work stays on its branch "
+                  f"until then (resume with `program serve --resume {program.name}:{line}`)")
+        pause_line(conn, program, line, reason)
+        return [f"paused {line}: {reason}"]
+    if any(e["kind"] == "repair" for e in started.item.events):
+        reason = ("two runs in a row couldn't fix what keeps its work out of main: "
+                  + "; ".join(problems[:3]))
+        pause_line(conn, program, line, reason)
+        return [f"paused {line}: {reason}"]
+    add_event(conn, program, line, "repair", f"repair:{started.stem}",
+              "; ".join(problems)[:2000])
+    conn.commit()
+    return [f"{line}'s next run fixes what keeps its work out of main: "
+            + "; ".join(problems[:3])]
 
 
 LIMIT = re.compile(r"hit your limit.*?resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)",
@@ -608,17 +641,30 @@ def merge_unmerged(conn, program: Program, busy: frozenset[str] = frozenset()) -
     (``busy``) is left alone: what is on its branch is half-done."""
     held = {r["line"] for r in conn.execute("SELECT line FROM paused_lines WHERE program = ?",
                                             (program.name,))} | busy
+    # A line whose last run left something to fix: its branch waits for that
+    # run. Merged now, it could bring onto main what its own check refused.
+    held |= {r["line"] for r in conn.execute(
+        "SELECT line FROM events WHERE program = ? AND kind = 'repair' AND status = 'pending'",
+        (program.name,))}
     notes = []
     for line in lines.unmerged(program):
         if line in held:
             continue
         _, problem = lines.start(program, line)
         problem = problem or lines.finish(program, line)
-        if problem:
+        if not problem:
+            notes.append(f"merged {line}'s earlier work into main")
+            continue
+        found = problem.split("so the merge was undone: ", 1)[-1].split("; ")
+        if problem.startswith("merging") or any(night.needs_human(p) for p in found):
             pause_line(conn, program, line, problem)
             notes.append(f"paused {line}: {problem}")
-        else:
-            notes.append(f"merged {line}'s earlier work into main")
+        else:  # the line's next run fixes it, as after any run
+            add_event(conn, program, line, "repair", f"repair:unmerged:{now_utc().isoformat()}",
+                      "; ".join(found)[:2000])
+            conn.commit()
+            notes.append(f"{line}'s next run fixes what keeps its earlier work out of main: "
+                         + "; ".join(found[:3]))
     return notes
 
 
