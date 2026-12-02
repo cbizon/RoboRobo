@@ -81,7 +81,11 @@ def start(program: Program, line: str) -> tuple[Program | None, str | None]:
     if dirty(tree.repo):
         git(tree.repo, "merge", "--abort", check=False)
         return None, f"merging {main} into {branch(line)} conflicts ({out.strip()[:200]})"
-    return tree, None
+    # Read the settings again: the merge may have brought new ones (a longer
+    # run, other limits). With the ones from before it, the run got the old
+    # time limit and its check rendered the brief from old settings, so every
+    # line whose branch predated a settings change was stopped as broken.
+    return config.load(tree.repo), None
 
 
 def refresh(program: Program, line: str) -> str | None:

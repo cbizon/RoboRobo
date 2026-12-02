@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from roborobo import kube, service_api
+from roborobo import config, kube, service_api
 from roborobo.checks import check_program
 from roborobo.config import Program
 from roborobo.gitutil import git
@@ -225,7 +225,9 @@ def checked(program: Program, who: str, expected: str, before_check) -> tuple[li
     problem = before_check() if before_check else None
     if problem:
         return [problem], False
-    return after_run(program, who, expected)
+    # The settings as they are now, after main was merged in, not as the run
+    # found them when it began.
+    return after_run(config.load(program.repo) if before_check else program, who, expected)
 
 
 def run_line(program: Program, night: date, lid: str, reasons: list[str],
