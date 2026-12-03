@@ -155,16 +155,24 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
   numbered steps or pseudocode a reader could implement from, then each
   parameter with its value and what it controls. If a line plainly has such a
   thing and nothing is pinned, pin it yourself with an `update` record.
-- Write a line's `state` as a list: one short statement per line of the
-  text, each a fact someone could act on, the most important first. The
-  dashboard shows them as bullets and marks the ones your update added or
-  changed, so keep a statement that still holds word for word, change only
-  what changed, and drop what no longer matters. Don't rewrite the whole
-  state in new words each run, or everything looks new.
-- With every `update` of a line's `state`, also give `next` (what the line
-  does next, or what it is waiting for: a job, an answer, another line)
-  and `closes_when` (what result or decision would close the line, and
-  what would keep it going). A line that only says what was done leaves
+- A line's `state` is a synthesis of where the line stands now, not its
+  history: what someone needs to know to judge the line, in at most six
+  short statements, one per line of the text, the most important first.
+  Only top-level findings and points of particular current interest. Each
+  run rewrites the state as a whole: fold in what it found, and take out
+  what a newer result has replaced, what is settled and no longer matters,
+  and detail (runs, counts, the trail that led here), which belongs in
+  progress notes, summaries and evidence. Never only add to it. The
+  dashboard marks statements your update added or changed, so where a
+  statement still holds and still belongs in the top six, keep its words.
+- `next` is the plan: what the line does next, and what it is waiting for
+  (a job, another line). No questions in it. Anything the line is waiting
+  on {{scientist}} for is a question in the summary's `questions`, where it
+  is answered on the dashboard; if one you are waiting on isn't shown
+  there as still open (it was asked before December 2), ask it once more.
+- With every `update` of a line's `state`, also give `next` and
+  `closes_when` (what result or decision would close the line, and what
+  would keep it going). A line that only says what was done leaves
   {{scientist}} unable to tell whether to continue it. Name other lines by
   id (L0015) and documents by path, so the dashboard links them.
 
