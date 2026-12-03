@@ -12,6 +12,7 @@ dependencies = [
 
 [project.scripts]
 program = "roborobo.cli:main"
+roborobo = "roborobo.agent:main"
 
 [dependency-groups]
 dev = [

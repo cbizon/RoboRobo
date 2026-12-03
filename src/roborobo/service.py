@@ -866,7 +866,7 @@ def serve(repos: list[Path], state: Path, poll_minutes: float, once: bool = Fals
         print(f"{now_utc():%Y-%m-%d %H:%M} {stem}: left unfinished by the last service; "
               "marked ended", flush=True)
     if api_port:
-        service_api.serve("0.0.0.0", api_port)
+        service_api.serve("0.0.0.0", api_port, repos=repos)
         print(f"agent pods' commands on port {api_port}", flush=True)
     if dashboard_port:
         dashboard.serve_http(state, dashboard_host, dashboard_port, repos)

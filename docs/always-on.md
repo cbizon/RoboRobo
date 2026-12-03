@@ -342,8 +342,9 @@ fetch = ["*.json", "*.txt", "*.log", "*.csv", "*.md"]
 kind = "kubernetes"         # pods in namespace bizon, started by the service
 slots = 4                   # the namespace's CPU quota is 8 in all
 
-[hosts.local]              # planned
+[hosts.mac]                # built
 kind = "pull"               # your Mac asks the service for work
+workdir = "/Users/bizon/roborobo-mac"
 slots = 2
 ```
 
@@ -351,11 +352,44 @@ Hosts live in `program.toml` (yours, approved). The service runs on
 Sterling, so Sterling jobs will be Kubernetes Jobs it creates in your
 namespace. Hatteras is reached over SSH: from the Mac today, from the pod
 once the service exists (an open question below). Ashe, in the first
-draft, is dropped for now: Hatteras covers the need. **Local**
-can't be pushed to, since the pod can't reach your Mac: a small
-`roborobo agent` on the Mac polls the service for work placed on `local`,
-runs it, and reports back. While the Mac is asleep, local work waits, and
-the dashboard says so.
+draft, is dropped for now: Hatteras covers the need.
+
+**The Mac** can't be pushed to, since the pod can't reach it. It is named
+`mac`, not `local`: in `budgets.yaml`, `where: local` already means the
+machine a run is on, which is now the pod. Built (`roborobo.pull`,
+`roborobo.agent`, Dec 3):
+
+- `program submit --host mac` makes the same checks as for Hatteras
+  (registered experiment naming `mac`, committed code, a free slot) and
+  queues the job in the service. `--mem` is refused: the Mac doesn't limit
+  memory.
+- `roborobo agent --host mac` on the Mac, run as you in RoboRobo's virtual
+  environment under `caffeinate -i`, polls the service every 30 s. It
+  checks out each tree at its recorded commit (fetched from the service as
+  a git bundle into `<workdir>/git/`, so the Mac needs no GitHub access and
+  no unpushed line branch is missed), provides inputs, runs the command
+  with `$ROBOROBO_OUT` and `$ROBOROBO_IN` as on Hatteras, enforces the time
+  limit, and reports back.
+- **Auth.** The API stays inside the cluster. The agent reaches it with
+  `kubectl port-forward` (your cluster credentials and the VPN), and sends a
+  token of its own (`roborobo-agent-mac` secret; the Keychain on the Mac),
+  which only lets it take and report `mac` jobs and answer fetches. A run's
+  token can't use those endpoints, and the agent's can't run commands.
+- **Outputs stay on the Mac.** The Sterling volume has about 13 GiB of 128
+  left, and the C baselines that prompted this are small. The agent sends
+  the manifest of `out/` and `job.log` (hashed on the Mac) and the small
+  files matching `fetch`, so `program jobs` records the job exactly as a
+  Slurm one: job record in `evidence/`, the run folder as an artifact on
+  `mac`, small files in the mirror. Anything else comes with
+  `program fetch`, which asks the agent and waits up to 3 minutes.
+- While the Mac is asleep or the agent isn't running, queued jobs wait;
+  `program jobs` and the dashboard say when the agent was last heard from.
+  A job the agent can't set up, that fails, overruns its time, or is
+  running when the agent stops, is reported FAILED (or TIMEOUT), never
+  retried. `program cancel` works on queued and running jobs.
+- Not built: deleting data on the Mac with `program delete` (refused, with
+  where it is), moving data to the Mac, and per-host limits in
+  `budgets.yaml`.
 
 ### Jobs
 
@@ -383,7 +417,6 @@ Still to do:
   With the service, watching job status becomes the service's job and a
   finished job is a `job_done` event that wakes its line.
 - **Sterling** as a `kubernetes` host.
-- **`program cancel`.**
 - **Credentials.** On the Mac the agent runs as you, so it could call `ssh`
   or `sbatch` itself; only the brief says not to. In the service, each run
   is a pod of its own with no keys (Nov 23): `program submit`, `jobs` and
@@ -614,11 +647,12 @@ Each phase is useful on its own, and the first tests the main idea cheaply.
    pauses the program. Not yet: Sterling as a compute host.*
 4. **More hosts and backends.** Sterling jobs, the local agent on the Mac,
    runs placed on hosts, roles in `program.toml`, a second worker harness,
-   a checker from another provider, per-line budgets. *Built: Hatteras jobs (with `program cancel`),
+   a checker from another provider, per-line budgets. *Built: Hatteras jobs (with `program cancel`), jobs on the Mac
+   (`kind = "pull"`, `roborobo agent`),
    a checker command of its own (`[runs] checker`), and `program move` to
    take data recorded on the Mac to Hatteras. Not yet: a checker from
    another provider in practice (it needs that provider's key and CLI in
-   the image), the local agent on the Mac, runs placed on hosts, per-line
+   the image), runs placed on hosts, per-line
    budgets, a cap on active lines.*
 
 sequel moves to each phase as it's built, as it did for the `program`
@@ -638,6 +672,8 @@ command.
   do.
 - ~~Does Sterling's network policy allow a long-running pod outbound access
   to GitHub and the model providers?~~ Yes (checked Nov 22).
-- Does `local` mean your Mac, or is it enough to have Sterling and Hatteras?
+- ~~Does `local` mean your Mac, or is it enough to have Sterling and
+  Hatteras?~~ The Mac is a host of its own, `mac` (Chris, Dec 3): Hatteras
+  builds of sequel's 1998 C code abort where Apple clang's don't.
 - Which placement decisions, if any, should move to the agent later, and
   on what evidence?

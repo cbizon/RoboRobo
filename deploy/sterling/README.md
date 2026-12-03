@@ -121,7 +121,29 @@ kubectl rollout restart -n bizon deploy/roborobo-service
   ```
 
   Agent pods can reach the page but never get the token, so they can't act
-  as you. Approving your own files still takes `program approve` and your
+  as you.
+- **Jobs on the Mac** (`[hosts.mac]`, `kind = "pull"`): `roborobo agent` on
+  the Mac reaches the API through `kubectl port-forward` and sends a token of
+  its own, which lets it take and report jobs on `mac` and nothing else. Make
+  it once, keep it in the Mac's Keychain, and restart the service so it reads
+  the secret:
+
+  ```bash
+  TOKEN=$(openssl rand -hex 24) && kubectl create secret generic roborobo-agent-mac -n bizon --from-literal=token=$TOKEN && security add-generic-password -s roborobo-agent -a mac -w "$TOKEN" && unset TOKEN
+  ```
+
+  ```bash
+  kubectl rollout restart -n bizon deploy/roborobo-service
+  ```
+
+  Then, on the Mac, from RoboRobo's checkout:
+
+  ```bash
+  uv run roborobo agent --host mac --port-forward bizon/roborobo-api:8081
+  ```
+
+  It keeps the Mac awake (`caffeinate -i`) while it runs; Ctrl-C stops it,
+  and any job it was running is reported FAILED. Approving your own files still takes `program approve` and your
   signing key.
 
 - **What it is doing:** the log, or the status file.

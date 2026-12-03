@@ -472,6 +472,9 @@ def delete(program: Program, aid: str, reason: str, by: str = "agent") -> str:
             path.unlink()
     else:
         h = cluster.host(program, artifact["host"])
+        if h.kind == "pull":
+            raise SystemExit(f"{aid} is on {h.name}, which the service can't reach; deleting "
+                             f"data on a pull host isn't built yet, so it stays at {where}")
         cluster.remote(h, f"rm -rf {shlex.quote(where)}")
     append(program, {"record": "deleted", "artifact_id": aid, "at": now(), "by": by,
                      "reason": reason})
@@ -493,6 +496,8 @@ def move(program: Program, aid: str, host_name: str, by: str = "agent") -> str:
     if not source.is_dir():
         raise SystemExit(f"{source} is not a folder; only folders are moved")
     h = cluster.host(program, host_name)
+    if h.kind != "slurm":
+        raise SystemExit(f"{h.name} is a {h.kind} host; data is moved only to a Slurm cluster")
     dest = f"{h.workdir}/{program.name}/data/{aid}"
     q = shlex.quote
     if cluster.remote(h, f"if [ -e {q(dest)} ]; then echo yes; fi").strip():
@@ -527,6 +532,9 @@ def fetch(program: Program, ref: str, max_mb: int | None = None) -> Path:
     h = cluster.host(program, artifact["host"])
     source = located(artifact, program, sub)
     limit = h.fetch_max_mb if max_mb is None else max_mb
+    if h.kind == "pull":
+        from roborobo import pull
+        return pull.fetch(program, h, artifact, sub, limit)
     size = remote_mb(h, source)
     if size is None:
         raise SystemExit(f"{source} doesn't exist on {h.name}")

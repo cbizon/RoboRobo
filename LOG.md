@@ -4,6 +4,30 @@ Changes to RoboRobo, newest first, with the program that prompted each.
 When a program needs something done by hand, decide whether it's general;
 if it is, it goes here first and reaches the program through `program sync`.
 
+## 2026-12-03 (jobs on the Mac)
+
+sequel: L0019 needs baselines from the 1998 C code at three 2D conditions.
+Hatteras builds abort within 1 to 69 cycles there; the Mac pilot (Apple
+clang) completed all three. Line runs are pods on Sterling, which can't
+reach the Mac.
+
+- A second host kind, `pull`: `[hosts.mac]` in `program.toml`. `program
+  submit --host mac` checks the job as for Hatteras and queues it in the
+  service. Named `mac`, since `where: local` in `budgets.yaml` already
+  means the machine a run is on.
+- `roborobo agent --host mac` on the Mac polls the service, checks out the
+  recorded commits (from git bundles the service makes, so nothing has to
+  be pushed), runs the job and reports back. It authenticates with a token
+  of its own, through `kubectl port-forward`; the API stays inside the
+  cluster.
+- Outputs stay on the Mac (the Sterling volume is nearly full); the agent
+  sends the manifest and the small files, so `program jobs` records the
+  job as it does a Slurm job. `program fetch` asks the agent for the rest.
+- While the agent is away, queued jobs wait and `program jobs` and the
+  dashboard say so. A job that fails, overruns or is running when the
+  agent stops is reported FAILED or TIMEOUT, not retried.
+  `program cancel` works on Mac jobs.
+
 ## 2026-11-29 (a job is recorded once)
 
 sequel: L0018 and L0019 ran at the same time and each ran `program jobs`.

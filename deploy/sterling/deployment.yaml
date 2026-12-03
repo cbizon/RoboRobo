@@ -49,6 +49,10 @@ spec:
             # Without the secret the dashboard is read-only. Agent pods never get it.
             - name: ROBOROBO_DASHBOARD_TOKEN
               valueFrom: {secretKeyRef: {name: roborobo-dashboard, key: token, optional: true}}
+            # The Mac's `roborobo agent` sends this to take and report jobs on
+            # [hosts.mac] (roborobo.pull). Without the secret no agent is let in.
+            - name: ROBOROBO_AGENT_TOKEN_MAC
+              valueFrom: {secretKeyRef: {name: roborobo-agent-mac, key: token, optional: true}}
             - name: CLAUDE_CODE_OAUTH_TOKEN
               valueFrom: {secretKeyRef: {name: roborobo-claude, key: CLAUDE_CODE_OAUTH_TOKEN}}
           ports:
