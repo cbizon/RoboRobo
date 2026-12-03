@@ -276,7 +276,8 @@ those hosts; asking for another is a decision for {{scientist}}.
 
 - Give the experiment's registration a `host` field (`local` or a host in
   `program.toml`) and say why in the method ("hatteras, because 40 seeds ×
-  6 h"). `program submit` refuses a job for another host.
+  6 h"). `program submit` refuses a job for another host, or for a
+  registration with no `host`.
 - Commit the code, then submit with `program submit --host hatteras
   --experiment E0131 [--time 6:00:00 --mem 16G --cpus 4] -- uv run python
   sim.py`. The job runs that commit from the repository's top folder and

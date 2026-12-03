@@ -27,6 +27,8 @@ reach the Mac.
   dashboard say so. A job that fails, overruns or is running when the
   agent stops is reported FAILED or TIMEOUT, not retried.
   `program cancel` works on Mac jobs.
+- `program submit` refuses a registration with no `host`, on every host.
+  Before, a registration without one let a job go to any host.
 
 ## 2026-11-29 (a job is recorded once)
 

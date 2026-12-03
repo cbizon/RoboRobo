@@ -429,7 +429,11 @@ def submit(program: Program, host_name: str, experiment: str, command: list[str]
     if not command:
         raise SystemExit("nothing to run: give the command after --")
     reg = registration(program, experiment)
-    if reg.get("host", h.name) != h.name:
+    if not reg.get("host"):
+        raise SystemExit(f"{experiment}'s registration doesn't say where it runs; register a "
+                         f"new experiment with \"host\": \"{h.name}\" (and why, in its "
+                         "method) that supersedes it")
+    if reg["host"] != h.name:
         raise SystemExit(f"{experiment} is registered to run on {reg['host']}, not {h.name}; "
                          "register a new experiment that supersedes it to move it")
     if rev == "HEAD":

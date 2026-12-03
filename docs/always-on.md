@@ -407,7 +407,8 @@ Built for Slurm (`roborobo.cluster`):
 - Inputs are artifacts (`--input A0123:out/loop`); one already on the host
   is copied there, never through the Mac.
 - The registration names its host (`host`) and says why in its method, so
-  placement is in the plan and the checker can question it.
+  placement is in the plan and the checker can question it. A registration
+  without a `host` is refused (Dec 3): it used to let a job go anywhere.
 - A line submits jobs and ends its run. No run sits waiting on a cluster.
 
 Still to do:

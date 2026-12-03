@@ -93,7 +93,7 @@ def slurm(monkeypatch, tmp_path):
     return state
 
 
-REGISTRATION = {"record": "registration", "experiment_id": "E0001",
+REGISTRATION = {"record": "registration", "experiment_id": "E0001", "host": "hatteras",
                 "at": "2026-11-19T12:00:00Z", "by": "agent", "rq_id": "RQ1",
                 "line_id": "L0001", "hypothesis": "h", "method": "on hatteras, because long",
                 "judged_by": "j", "falsified_if": "f", "cost_estimate": {"compute_hours": 1}}

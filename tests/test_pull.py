@@ -219,6 +219,19 @@ def test_submit_checks(program):
     assert "all 2 slots in use" in refused(*base, "--host", "mac", "--", "true")
 
 
+def test_a_registration_must_name_its_host(program):
+    """Without a host, a registration once let a job go anywhere."""
+    loose = {k: v for k, v in REGISTRATION.items() if k != "host"} | {"experiment_id": "E0002"}
+    with (program / "ledger" / "experiments.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(loose) + "\n")
+    git(program, "commit", "-qam", "register E0002 with no host")
+    for name in ("mac", "hatteras"):
+        message = refused("submit", "--repo", program, "--host", name, "--experiment", "E0002",
+                          "--", "true")
+        assert "doesn't say where it runs" in message and f'"host": "{name}"' in message
+    assert not (Path(config.load(program).data_dir) / "jobs").exists()
+
+
 def test_unknown_kind_is_refused(program, capsys):
     toml = (program / "program.toml").read_text().replace('kind = "pull"', 'kind = "ftp"')
     (program / "program.toml").write_text(toml)
