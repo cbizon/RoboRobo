@@ -45,6 +45,22 @@ to something. Nobody is going to remember hundreds of Es and Ds."
   corrected. Everything main holds must still be there, and once merged,
   main's history protects the records like any other.
 
+## 2026-12-02 (where it stands is a synthesis; next holds no questions)
+
+Chris, reading L0019: "Where it stands" had become a list that was only
+ever added to (21 statements, 5,000 characters, growing every run), and
+"Next" held four questions for him that weren't in the questions.
+
+- The brief: `state` is a synthesis, at most six statements of top-level
+  findings and points of current interest, rewritten as a whole each run;
+  detail and history go to progress notes. The earlier rule (keep a
+  statement word for word) had made runs only add. `next` is the plan,
+  with no questions: what the line waits on the scientist for is a
+  question in the summary, asked again once if it predates carried
+  questions.
+- The checker makes a finding of a state that only grows or holds detail,
+  and of a question left in `next`.
+
 ## 2026-12-02 (stop a line only when the scientist is needed)
 
 Chris: "this process is still far far too brittle." In a day, lines were

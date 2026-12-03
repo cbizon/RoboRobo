@@ -57,6 +57,14 @@ reads these on the program map before anything else, so:
   "Asked" go unanswered while it was worked on?
 - Is every experiment in the line it belongs to?
 
+Check the line's latest `state` and `next` too, and make a finding of any
+of these. The state is a synthesis of where the line stands, at most six
+short statements of top-level findings and points of current interest; it
+is not a history, so a state that has only grown, or holds detail that
+belongs in the progress notes, is a finding. `next` is the plan and holds
+no questions; anything the line waits on {{scientist}} for must be in the
+summary's `questions`.
+
 ## Claims
 
 For each claim the session proposed or changed, and each still under an
