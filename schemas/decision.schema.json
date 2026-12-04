@@ -11,7 +11,7 @@
     "by": {"$ref": "_common.schema.json#/$defs/actor"},
     "status": {"enum": ["proposed", "made", "reversed"]},
     "decision": {"$ref": "_common.schema.json#/$defs/text"},
-    "alternatives": {"type": "array", "items": {"$ref": "_common.schema.json#/$defs/text"}},
+    "alternatives": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "The other choices, each as short as it can be said ('Both', 'Neither', 'Wait')"},
     "rationale": {"$ref": "_common.schema.json#/$defs/text"},
     "affects": {"type": "array", "items": {"type": "string"}, "description": "Experiment or RQ ids"},
     "supersedes": {"$ref": "_common.schema.json#/$defs/id"}
