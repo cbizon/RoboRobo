@@ -32,6 +32,14 @@ looked at with ``program fetch``, which copies into ``tmp/fetch/``. Every
 failure (a job that failed, timed out, ran out of memory or vanished) is
 reported and makes the command exit non-zero. Nothing is retried on its own.
 
+A ``pull`` host (``[hosts.mac]``, the scientist's Mac) can't be reached from
+the service, so nothing is sent to it: ``program submit`` checks the job the
+same way and queues it in ``<data_dir>/jobs/``, and ``roborobo agent`` on
+that machine asks the service for queued jobs, runs them and reports back
+(see ``roborobo.pull`` and ``roborobo.agent``). Its outputs stay on that
+machine; the agent sends the manifest and the small files, which
+``program jobs`` records exactly as for Slurm.
+
 An ended job is recorded once. Under the service each line runs in its own
 worktree, on its own branch, and all of them share ``<data_dir>/jobs/``. So
 ``program jobs`` in a line's worktree looks only at that line's jobs: another
@@ -94,17 +102,47 @@ class Host:
     # Small files mirrored from a job's out/ each `program jobs`; the rest
     # stays on the cluster and is looked at with `program fetch`.
     fetch: list[str] = field(default_factory=lambda: list(DEFAULT_FETCH))
+    kind = "slurm"
 
 
-def host(program: Program, name: str) -> Host:
+@dataclass
+class PullHost:
+    """A machine the service can't reach, which asks for its jobs: the
+    scientist's Mac running ``roborobo agent``."""
+    name: str
+    workdir: str          # an absolute path on that machine
+    slots: int
+    time: str = "1:00:00"
+    cpus: int = 1
+    env: dict[str, str] = field(default_factory=dict)
+    fetch_max_mb: int = 500
+    fetch: list[str] = field(default_factory=lambda: list(DEFAULT_FETCH))
+    kind = "pull"
+
+
+KINDS = ("slurm", "pull")
+
+
+def host(program: Program, name: str) -> Host | PullHost:
     hosts = program.hosts
     if name not in hosts:
         allowed = ", ".join(sorted(hosts)) or "none"
         raise SystemExit(f"host {name!r} is not in program.toml [hosts] (allowed: {allowed}); "
                          f"using a new host is {program.scientist}'s decision")
     spec = dict(hosts[name])
-    if spec.pop("kind", None) != "slurm":
-        raise SystemExit(f"[hosts.{name}] kind must be \"slurm\" (the only kind built)")
+    kind = spec.pop("kind", None)
+    if kind not in KINDS:
+        raise SystemExit(f"[hosts.{name}] kind must be one of {', '.join(KINDS)}")
+    if kind == "pull":
+        for key in ("workdir", "slots"):
+            if key not in spec:
+                raise SystemExit(f"[hosts.{name}] is missing {key}")
+        if not spec["workdir"].startswith("/"):
+            raise SystemExit(f"[hosts.{name}] workdir must be an absolute path on that machine")
+        try:
+            return PullHost(name=name, **spec)
+        except TypeError as error:
+            raise SystemExit(f"[hosts.{name}]: {error}") from None
     for key in ("ssh", "workdir", "slots"):
         if key not in spec:
             raise SystemExit(f"[hosts.{name}] is missing {key}")
@@ -391,7 +429,11 @@ def submit(program: Program, host_name: str, experiment: str, command: list[str]
     if not command:
         raise SystemExit("nothing to run: give the command after --")
     reg = registration(program, experiment)
-    if reg.get("host", h.name) != h.name:
+    if not reg.get("host"):
+        raise SystemExit(f"{experiment}'s registration doesn't say where it runs; register a "
+                         f"new experiment with \"host\": \"{h.name}\" (and why, in its "
+                         "method) that supersedes it")
+    if reg["host"] != h.name:
         raise SystemExit(f"{experiment} is registered to run on {reg['host']}, not {h.name}; "
                          "register a new experiment that supersedes it to move it")
     if rev == "HEAD":
@@ -407,6 +449,10 @@ def submit(program: Program, host_name: str, experiment: str, command: list[str]
     if len(busy) >= h.slots:
         raise SystemExit(f"{h.name} has all {h.slots} slots in use "
                          f"({', '.join(j['job_id'] for j in busy)}); run `program jobs`")
+    if h.kind == "pull":
+        from roborobo import pull
+        return pull.queue(program, h, experiment, reg, command, code, all_trees, sent,
+                          time, mem, cpus)
 
     submitted = now()
     run_dir = f"{h.workdir}/{program.name}/{experiment}/{submitted:%Y%m%dT%H%M%SZ}"
@@ -470,11 +516,19 @@ def sync(program: Program, h: Host, job: dict) -> str | None:
     return None
 
 
-def record_artifact(program: Program, h: Host, job: dict) -> str:
-    """Record an ended job's run folder (its out/ and Slurm log) as an artifact."""
+def record_artifact(program: Program, h: Host | PullHost, job: dict) -> str | None:
+    """Record an ended job's run folder (its out/ and its log) as an artifact.
+    A pull job's manifest was made on its machine and sent by the agent; a
+    pull job that never started has no run folder, so no artifact."""
     run_dir = job["run_dir"]
-    targets = shlex.join([run_dir, "out", f"slurm-{job['job_id']}.out"])
-    text = remote(h, f"python3 - {targets}", stdin=artifacts.MANIFEST_SCRIPT.encode())
+    if h.kind == "pull":
+        from roborobo import pull
+        text = pull.manifest(program, job)
+        if text is None:
+            return None
+    else:
+        targets = shlex.join([run_dir, "out", f"slurm-{job['job_id']}.out"])
+        text = remote(h, f"python3 - {targets}", stdin=artifacts.MANIFEST_SCRIPT.encode())
     aid = next_id(program, "A")
     record = {"record": "created", "artifact_id": aid, "at": stamp(now()), "by": "agent",
               "host": h.name, "path": run_dir, "provenance": "job",
@@ -498,9 +552,10 @@ class Report:
     problems: list[str] = field(default_factory=list)
     line: str | None = None   # the line whose worktree this is, if one
     left: int = 0             # other lines' jobs not yet recorded, left to them
+    waiting: list[str] = field(default_factory=list)  # pull hosts whose agent is away
 
 
-def finish(program: Program, h: Host, job: dict, report: Report,
+def finish(program: Program, h: Host | PullHost, job: dict, report: Report,
            report_failure: bool = True) -> None:
     """Record an ended job: its artifact, and its job record in evidence/."""
     job["artifact_id"] = record_artifact(program, h, job)
@@ -538,13 +593,17 @@ def collect(program: Program) -> Report:
         jobs = mine
     open_jobs = [j for j in jobs if not j.get("ended_at")]
     # Jobs that ended before artifacts existed get theirs now.
-    for job in [j for j in jobs if j.get("ended_at") and not j.get("artifact_id")]:
+    for job in [j for j in jobs if j.get("ended_at") and "artifact_id" not in j]:
         h = host(program, job["host"])
         job["mirror"] = str(mirror_dir(program, job))
         finish(program, h, job, report, report_failure=False)  # reported when it ended
     for host_name in sorted({j["host"] for j in open_jobs}):
         h = host(program, host_name)
         mine = [j for j in open_jobs if j["host"] == host_name]
+        if h.kind == "pull":
+            from roborobo import pull
+            pull.collect(program, h, mine, report)
+            continue
         ids = ",".join(j["job_id"] for j in mine)
         rows = parse_sacct(remote(h, f"sacct -X -n -P -j {ids} --format={SACCT_FIELDS}"))
         for job in mine:
@@ -579,8 +638,15 @@ def cancel(program: Program, ref: str, reason: str) -> dict:
              and ref in (job_id, f"{j['host']}-{job_id}")]
     if not found:
         raise SystemExit(f"{ref} isn't a job in flight; `program jobs` lists them")
+    if len(found) > 1:
+        raise SystemExit(f"{ref} is a job on {' and '.join(j['host'] for j in found)}; "
+                         f"say which, e.g. {found[0]['host']}-{job_id}")
     job = found[0]
-    remote(host(program, job["host"]), f"scancel {shlex.quote(job_id)}")
+    h = host(program, job["host"])
+    if h.kind == "pull":
+        from roborobo import pull
+        return pull.cancel(program, job, reason)
+    remote(h, f"scancel {shlex.quote(job_id)}")
     job["cancel_requested"] = {"at": stamp(now()), "reason": reason}
     save(program, job)
     return job
@@ -589,15 +655,18 @@ def cancel(program: Program, ref: str, reason: str) -> dict:
 def describe(report: Report) -> str:
     lines = []
     for job in report.ended:
+        made = (f"-> {job['artifact_id']} (small files in {job['mirror']})"
+                if job.get("artifact_id") else "-> no artifact (it never started)")
         lines.append(f"ended   {job['host']} {job['job_id']} {job['experiment_id']} "
                      f"{job['state']} {job.get('elapsed', '')} {job.get('cpu_hours', '')} CPU-h "
-                     f"-> {job['artifact_id']} (small files in {job['mirror']})")
+                     f"{made}")
     for job in report.active:
         where = f" -> {job['mirror']}" if job.get("synced_at") else ""
         lines.append(f"running {job['host']} {job['job_id']} {job['experiment_id']} "
                      f"{job['state']} {job.get('elapsed', '')}{where}")
     if not lines:
         lines.append("no jobs in flight")
+    lines += report.waiting
     if report.left:
         lines.append(f"{report.left} job(s) of other lines not looked at: here only "
                      f"{report.line}'s jobs are recorded, the others by their own lines")

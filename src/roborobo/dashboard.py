@@ -55,7 +55,7 @@ from zoneinfo import ZoneInfo
 
 import markdown
 
-from roborobo import actions, artifacts, cluster, mapview
+from roborobo import actions, artifacts, cluster, mapview, pull
 from roborobo.config import Program
 from roborobo.gitutil import file_history, show
 from roborobo.mapview import fold_lines
@@ -807,6 +807,10 @@ def line_state(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         return "queued", "Next agent run queued", why
     if open_jobs:
         hosts = ", ".join(sorted({j["host"] for j in open_jobs}))
+        away = pull.away_notes(program, open_jobs)
+        if away:
+            return "jobs", f"{plural(len(open_jobs), 'job')} on {hosts}", \
+                f"{job_counts(open_jobs)}. " + "; ".join(away)
         return "jobs", f"{plural(len(open_jobs), 'job')} on {hosts}", \
             (f"{job_counts(open_jobs)}, as of the service's last look. Nothing is stuck: the "
              "agent is idle while they compute and runs again when one ends")
@@ -1110,6 +1114,7 @@ def program_section(conn: sqlite3.Connection, program: Program, notes: list[str]
                        f"clone, then <code>program serve --resume {esc(program.name)}</code>"
                        "</span>" + form(program, "resume", "Resume"))
     trouble += [m(note) for note in notes if note.startswith(("job problem:", "error"))]
+    trouble += [esc(note[:1].upper() + note[1:]) for note in pull.away_notes(program, open_jobs)]
     if trouble:
         out += ["<div class=needs>"] + [f"<div class='card bad'>{text}</div>" for text in trouble] \
             + ["</div>"]
@@ -1324,6 +1329,8 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
         out.append("<p><b>Jobs running:</b> " + "; ".join(
             f"{esc(j['experiment_id'])} job {esc(j['job_id'])} on {esc(j['host'])} "
             f"({esc(j.get('state', ''))} {esc(j.get('elapsed', ''))})" for j in open_jobs) + "</p>")
+        out += [f"<p class=meta>{esc(note[:1].upper() + note[1:])}</p>"
+                for note in pull.away_notes(program, open_jobs)]
 
     if line.get("pinned"):
         out.append("<h3>Always on this line</h3>")

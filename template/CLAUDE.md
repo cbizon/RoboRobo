@@ -276,7 +276,8 @@ those hosts; asking for another is a decision for {{scientist}}.
 
 - Give the experiment's registration a `host` field (`local` or a host in
   `program.toml`) and say why in the method ("hatteras, because 40 seeds ×
-  6 h"). `program submit` refuses a job for another host.
+  6 h"). `program submit` refuses a job for another host, or for a
+  registration with no `host`.
 - Commit the code, then submit with `program submit --host hatteras
   --experiment E0131 [--time 6:00:00 --mem 16G --cpus 4] -- uv run python
   sim.py`. The job runs that commit from the repository's top folder and
@@ -297,6 +298,11 @@ those hosts; asking for another is a decision for {{scientist}}.
   repeatable. The job finds a copy in `$ROBOROBO_IN`, so it can't change the
   original. An input on the same cluster is copied there, not through this
   computer.
+- A host with `kind = "pull"` (the Mac) is used the same way, but its jobs
+  wait in a queue until its agent asks for them: if the scientist's Mac is
+  asleep, `program jobs` says so, and the jobs run when it is back. Its
+  outputs stay on that machine; you get the small files in the mirror, and
+  anything else with `program fetch`. `--mem` isn't accepted there.
 - Don't wait for the job; record its id in your line's `progress.md` and
   end the run. To stop a job that shouldn't go on (wrong settings, no
   longer needed), use `program cancel <job id> --reason ...`.

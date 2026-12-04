@@ -13,10 +13,18 @@ The service accepts a command only:
   worktree): a run can't send commands for another line;
 - if it is one of ``FORWARDED``: never ``approve``, ``delete``, or anything
   else that isn't the run's to do.
+
+It also answers ``roborobo agent`` on a pull host (``/agent/...``, see
+``roborobo.pull``). The agent sends its host's name and that host's token
+(``ROBOROBO_AGENT_TOKEN_<HOST>`` here, a Kubernetes secret); the token lets
+it take and report jobs on that host and answer fetches for it, nothing
+else. The port is inside the cluster only: the Mac reaches it through
+``kubectl port-forward``, behind the scientist's own cluster credentials.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import subprocess
@@ -26,6 +34,9 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from roborobo import pull
 
 # check only reads, but it fetches approval tags from the remote, which an
 # agent pod can't reach.
@@ -92,14 +103,25 @@ def forward(argv: list[str]) -> int:
 
 def run_command(argv: list[str], repo: Path) -> tuple[int, str]:
     env = {k: v for k, v in os.environ.items()
-           if k not in ("ROBOROBO_SERVICE_URL", "ROBOROBO_RUN_TOKEN")}
+           if k not in ("ROBOROBO_SERVICE_URL", "ROBOROBO_RUN_TOKEN")
+           and not k.startswith("ROBOROBO_AGENT_TOKEN")}
     done = subprocess.run([sys.executable, "-m", "roborobo.cli", *argv, "--repo", str(repo)],
                           cwd=repo, env=env, capture_output=True, text=True,
                           timeout=TIMEOUT_SECONDS)
     return done.returncode, done.stdout + done.stderr
 
 
-def handler(tokens: RunTokens):
+def agent_host(headers) -> str | None:
+    """The pull host whose agent sent this request, if its token is right."""
+    name = headers.get("X-Roborobo-Host", "")
+    given = headers.get("Authorization", "").removeprefix("Bearer ")
+    expected = pull.token_for(name) if name else None
+    if expected and given and hmac.compare_digest(expected.encode(), given.encode()):
+        return name
+    return None
+
+
+def handler(tokens: RunTokens, repos: list[Path] = ()):
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):  # noqa: A002 (the base class's name)
@@ -110,7 +132,58 @@ def handler(tokens: RunTokens):
             self.end_headers()
             self.wfile.write(why.encode())
 
+        def reply(self, data: bytes, kind: str = "application/json",
+                  headers: dict | None = None) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def agent(self, method: str) -> None:
+            """A request from a pull host's agent."""
+            name = agent_host(self.headers)
+            if name is None:
+                return self.refuse(403, "send X-Roborobo-Host and that host's agent token")
+            url = urlsplit(self.path)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            try:
+                if method == "POST" and url.path == "/agent/poll":
+                    return self.reply(json.dumps(pull.poll(repos, name, json.loads(body))).encode())
+                if method == "POST" and url.path == "/agent/report":
+                    return self.reply(json.dumps(pull.report(repos, name, json.loads(body))).encode())
+                if method == "GET" and url.path == "/agent/bundle":
+                    data, ref = pull.bundle(repos, name, query["program"], query["job"],
+                                            query["tree"])
+                    return self.reply(data, "application/octet-stream", {"X-Roborobo-Ref": ref})
+                if method == "GET" and url.path == "/agent/input":
+                    return self.reply(pull.input_tar(repos, name, query["program"], query["job"],
+                                                     int(query["index"])),
+                                      "application/gzip")
+                if method == "POST" and url.path == "/agent/deliver":
+                    error = self.headers.get("X-Roborobo-Error")
+                    pull.deliver(repos, name, query["program"], query["request"],
+                                 None if error else body, error)
+                    return self.reply(b"{}")
+            except LookupError as error:
+                return self.refuse(404, str(error))
+            except (ValueError, KeyError, TypeError) as error:
+                return self.refuse(400, f"{type(error).__name__}: {error}")
+            except SystemExit as error:  # program.toml refused (config.load, cluster.host)
+                return self.refuse(400, str(error))
+            return self.refuse(404, "no such endpoint")
+
+        def do_GET(self):  # noqa: N802 (the base class's name)
+            if self.path.startswith("/agent/"):
+                return self.agent("GET")
+            return self.refuse(404, "no such endpoint")
+
         def do_POST(self):  # noqa: N802 (the base class's name)
+            if self.path.startswith("/agent/"):
+                return self.agent("POST")
             if self.path != "/program":
                 return self.refuse(404, "no such endpoint")
             try:
@@ -136,7 +209,8 @@ def handler(tokens: RunTokens):
     return Handler
 
 
-def serve(host: str, port: int, tokens: RunTokens = ACTIVE) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), handler(tokens))
+def serve(host: str, port: int, tokens: RunTokens = ACTIVE,
+          repos: list[Path] = ()) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), handler(tokens, list(repos)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
