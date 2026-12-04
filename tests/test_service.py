@@ -37,6 +37,14 @@ else:
     if mode == "limit":
         print("You've hit your limit · resets 4:10pm (UTC)")
         sys.exit(1)
+    if mode == "limit-5h":  # the wording Claude Code used from Dec 2026
+        print("You've hit your 5-hour limit · resets 7:20pm (UTC)")
+        sys.exit(1)
+    if mode == "limit-midway":  # cut off with half its work uncommitted
+        with open(f"half-{lid}.txt", "a") as f:
+            f.write("half-done\n")
+        print("You've hit your 5-hour limit · resets 7:20pm (UTC)")
+        sys.exit(1)
     if mode == "fail":
         sys.exit(3)
     if mode == "dirty":
@@ -518,15 +526,18 @@ def test_lists_right_after_a_paragraph_render_as_lists():
     assert "<code>not a list:\n1. stays code\n</code>" in out
 
 
-def test_the_usage_limit_holds_the_program_and_keeps_the_event(served, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["limit", "limit-5h"])
+def test_the_usage_limit_holds_the_program_and_keeps_the_event(served, tmp_path, monkeypatch,
+                                                                mode):
     db = conn(tmp_path)
     look(served, db)
-    monkeypatch.setenv("STAND_IN_MODE", "limit")
+    monkeypatch.setenv("STAND_IN_MODE", mode)
     instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
     look(served, db)
     (attempt,) = runs(db)
     assert attempt["counted"] == 0 and attempt["summary"] is None
     assert db.execute("SELECT status FROM events WHERE kind = 'instruction'").fetchone()[0] == "pending"
+    assert not db.execute("SELECT 1 FROM events WHERE kind = 'repair'").fetchall()
     notes = look(served, db)
     assert any("waiting for the Claude usage limit; runs start again at" in n for n in notes)
     assert len(runs(db)) == 1  # nothing starts while the limit holds
@@ -535,12 +546,33 @@ def test_the_usage_limit_holds_the_program_and_keeps_the_event(served, tmp_path,
     assert [r["counted"] for r in runs(db)] == [0, 1]
 
 
+def test_a_run_the_limit_cuts_off_is_not_a_second_failed_repair(served, tmp_path, monkeypatch):
+    db = conn(tmp_path)
+    look(served, db)
+    monkeypatch.setenv("STAND_IN_MODE", "limit-midway")
+    instruct(served, "## L0001 Heater\n\n1. Is it the heater?\n")
+    look(served, db)
+    (repair,) = db.execute("SELECT status FROM events WHERE kind = 'repair'").fetchall()
+    assert repair[0] == "pending"  # its half-done work is on its branch, for the next run
+    look(served, db, timedelta(hours=25))  # the next run, told to fix it, is cut off too
+    assert len(runs(db)) == 2
+    assert db.execute("SELECT COUNT(*) FROM paused_lines").fetchone()[0] == 0
+    monkeypatch.delenv("STAND_IN_MODE")
+    look(served, db, timedelta(hours=50))
+    assert [r["counted"] for r in runs(db)] == [0, 0, 1]
+
+
 def test_the_limit_reset_time_is_read_from_the_message(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     from roborobo.service import LIMIT
     found = LIMIT.search("You've hit your limit · resets 4:10pm (UTC)")
     assert (found[1], found[2], found[3], found[4]) == ("4", "10", "pm", "UTC")
     assert LIMIT.search("hit your limit, resets 9am (America/New_York)")[4] == "America/New_York"
+    found = LIMIT.search("You've hit your 5-hour limit · resets 7:20pm (UTC)")
+    assert (found[1], found[2], found[3], found[4]) == ("7", "20", "pm", "UTC")
+    assert LIMIT.search("You've hit your weekly limit · resets 3am (Europe/London)")[1] == "3"
+    assert LIMIT.search("You've hit your Opus usage limit · resets 11:05am (UTC)")[1] == "11"
+    assert not LIMIT.search("You've hit your stride. A limit resets 4pm (UTC)")
 
 
 def test_failed_runs_have_their_own_cap_and_dont_use_the_days_runs(served, tmp_path, monkeypatch):
