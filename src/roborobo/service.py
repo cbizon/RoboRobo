@@ -558,21 +558,21 @@ def end(conn, program: Program, started: Started, result, go_on: bool) -> list[s
                   json.dumps(result.problems), 1 if result.summary else 0, started.run_id))
     conn.commit()
     line = started.item.line
-    if not result.summary:
-        limit = usage_limit(program, started)
-        if limit:
-            # Not the line's doing: its events wait, and so does the whole program.
-            conn.execute("UPDATE events SET status = 'pending', run = NULL WHERE run = ?",
-                         (started.run_id,))
-            conn.execute("INSERT OR REPLACE INTO holds (program, until, reason) VALUES (?, ?, ?)",
-                         (program.name, limit.isoformat(), "waiting for the Claude usage limit"))
-            conn.commit()
+    limit = None if result.summary else usage_limit(program, started)
+    if limit:
+        # Not the line's doing: its events wait, and so does the whole program.
+        conn.execute("UPDATE events SET status = 'pending', run = NULL WHERE run = ?",
+                     (started.run_id,))
+        conn.execute("INSERT OR REPLACE INTO holds (program, until, reason) VALUES (?, ?, ?)",
+                     (program.name, limit.isoformat(), "waiting for the Claude usage limit"))
+        conn.commit()
     notes = [f"ran {started.stem}: {result.minutes:.0f} min, summary {result.summary or 'none'}, "
              f"review {result.review or 'none'}"
              + (f"; problems: {'; '.join(result.problems)}" if result.problems else "")]
     if not go_on:
         return notes + hand_on(conn, program, started,
-                               [p for p in result.problems if "wrote no" not in p])
+                               [p for p in result.problems if "wrote no" not in p],
+                               limited=bool(limit))
     problem = lines.finish(program, line)
     if problem and problem.startswith("merging"):  # a conflict with main
         pause_line(conn, program, line, problem)
@@ -583,12 +583,15 @@ def end(conn, program: Program, started: Started, result, go_on: bool) -> list[s
     return notes
 
 
-def hand_on(conn, program: Program, started: Started, problems: list[str]) -> list[str]:
+def hand_on(conn, program: Program, started: Started, problems: list[str],
+            limited: bool = False) -> list[str]:
     """What keeps a run's work out of main. The line keeps going: its next run
     is told to fix it, and the work merges once it is fixed. Only what the
     scientist must resolve (their files, their approval), or a second run in a
     row that couldn't fix it, stops the line. Lines used to stop at almost
-    anything, mostly over what wasn't theirs or would mend itself."""
+    anything, mostly over what wasn't theirs or would mend itself. A run the
+    Claude usage limit cut off (``limited``) didn't get its chance to fix
+    anything, so it doesn't count as a second try."""
     line = started.item.line
     problems = problems or ["its work couldn't be merged into main; see its logs"]
     human = [p for p in problems if night.needs_human(p)]
@@ -597,7 +600,7 @@ def hand_on(conn, program: Program, started: Started, problems: list[str]) -> li
                   f"until then (resume with `program serve --resume {program.name}:{line}`)")
         pause_line(conn, program, line, reason)
         return [f"paused {line}: {reason}"]
-    if any(e["kind"] == "repair" for e in started.item.events):
+    if not limited and any(e["kind"] == "repair" for e in started.item.events):
         reason = ("two runs in a row couldn't fix what keeps its work out of main: "
                   + "; ".join(problems[:3]))
         pause_line(conn, program, line, reason)
@@ -609,7 +612,11 @@ def hand_on(conn, program: Program, started: Started, problems: list[str]) -> li
             + "; ".join(problems[:3])]
 
 
-LIMIT = re.compile(r"hit your limit.*?resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)",
+# Claude Code's wording has changed over time: "You've hit your limit",
+# "You've hit your 5-hour limit", "hit your weekly limit". Any words may sit
+# between "your" and "limit".
+HIT = re.compile(r"hit your\b[^\n.]*?\blimit", re.IGNORECASE)
+LIMIT = re.compile(HIT.pattern + r".*?resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)",
                    re.IGNORECASE | re.DOTALL)
 
 
@@ -619,7 +626,7 @@ def usage_limit(program: Program, started: Started) -> datetime | None:
     log = (Path(program.data_dir).expanduser() / "logs" / "service" / started.day.isoformat()
            / f"{started.stem}-worker.log")
     text = log.read_text(errors="replace") if log.exists() else ""
-    if "hit your limit" not in text.lower():
+    if not HIT.search(text):
         return None
     now = now_utc()
     found = LIMIT.search(text)
