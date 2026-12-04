@@ -46,8 +46,8 @@ with {{scientist}}'s signature, so trying would fail anyway, and loudly.
    `ledger/blockers.jsonl` and `ledger/claims.jsonl`. Answer every open
    challenge on your line this session: produce the evidence that resolves
    it, narrow the claim, or withdraw it.
-5. Check on jobs left running by earlier sessions (see "Long jobs"). Collect
-   finished ones before starting new work.
+5. Check on jobs earlier runs submitted (`program jobs`; see "Long jobs").
+   Collect finished ones before starting new work.
 6. Run `uv run --project {{roborobo}} program check`. If it fails, fixing
    what it reports comes first; if you can't fix it, record a blocker, write
    the summary, and stop. If it reports one of {{scientist}}'s files
@@ -252,22 +252,25 @@ there is what {{scientist}} sees. Schema: `{{schemas}}/line.schema.json`.
 
 ## Long jobs
 
-A line's run is stopped after {{worker_minutes}} minutes; many jobs take longer. Run them as
-background processes that outlive the run, and record them in your line's
-`progress.md` too:
+A line's run is stopped after {{worker_minutes}} minutes; many jobs take longer.
+**Nothing you start outlives the run.** The always-on service runs each run
+in a pod of its own, and when the run ends the pod is removed with every
+process in it: a background job, `nohup` or `&` included, dies with it,
+usually before it has written anything.
 
-- Start each with `caffeinate -i nice -n 10 ...` so the Mac doesn't sleep
-  under it and {{scientist}}'s daytime work keeps priority, with output and
-  a log under the experiment's `{{data_dir}}/runs/` folder. Run `program
-  record` on that folder when you start the job, and again when you collect
-  it.
+- Work that takes longer than what is left of the run goes to a host in
+  `program.toml` with `program submit` (see "On a cluster" below); a later
+  run collects it. That includes the Mac (`--host mac`) for work that has to
+  run there.
+- Run locally only what finishes inside the run, in the foreground, with
+  output and a log under the experiment's `{{data_dir}}/runs/` folder. Run
+  `program record` on that folder when it is done.
 - Checkpoint often enough that a job killed at any moment loses less than
   about 30 minutes, and make every job resumable.
-- Record each job in `{{data_dir}}/runs/active.jsonl` (experiment id,
-  process id, command, start time, expected finish). Remove the entry when
-  you collect the job.
+- Record jobs in flight, with their ids and hosts, in your line's
+  `progress.md`.
 - Stay within the `budgets.yaml` limits `where: [local]` (cores,
-  memory, disk), counting jobs started by earlier sessions.
+  memory, disk) for what you run locally.
 
 ### On a cluster
 
