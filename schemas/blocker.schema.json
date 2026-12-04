@@ -10,7 +10,7 @@
     "at": {"$ref": "_common.schema.json#/$defs/timestamp"},
     "by": {"$ref": "_common.schema.json#/$defs/actor"},
     "status": {"enum": ["open", "resolved", "escalated", "carried"]},
-    "kind": {"enum": ["technical", "data", "compute", "budget", "judgment", "external"]},
+    "kind": {"enum": ["technical", "data", "compute", "budget", "judgment", "external", "infrastructure"], "description": "infrastructure: what the program runs on (the service, its hosts, how runs and jobs are started) is broken or missing"},
     "description": {"$ref": "_common.schema.json#/$defs/text"},
     "blocks": {"type": "array", "items": {"type": "string"}},
     "resolution": {"$ref": "_common.schema.json#/$defs/text"}

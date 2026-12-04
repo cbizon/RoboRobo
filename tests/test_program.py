@@ -775,3 +775,27 @@ def test_an_out_of_date_roborobo_changes_nothing(program, tmp_path, monkeypatch)
         assert "is on `fix/old-branch`, 1 commit(s) behind its main branch" in said, command
         assert "nothing was changed" in said and "switch main" in said
     assert (program / "CLAUDE.md").read_text() == "Do whatever you like.\n"
+
+
+def test_a_decision_alternative_can_be_one_word():
+    # A line's run was stopped by "Both" being too short; the decision and its
+    # rationale still need sentences, the alternatives don't.
+    from roborobo.records import schema_errors
+    decision = {"decision_id": "D0246", "at": "2026-12-03T18:50:00Z", "by": "agent",
+                "status": "made", "decision": "Run the three 2D conditions in the 100-wide box.",
+                "rationale": "These are where the Mac pilot completed and Hatteras aborted.",
+                "alternatives": ["The 500-wide box only", "Both"]}
+    assert schema_errors(decision, "decision.schema.json") == []
+    assert schema_errors(dict(decision, alternatives=[""]), "decision.schema.json")
+    assert schema_errors(dict(decision, rationale="Because."), "decision.schema.json")
+
+
+def test_a_blocker_can_be_about_infrastructure():
+    # L0026 found that background jobs die with the run that started them: not
+    # its code, its data or its compute budget, but what the program runs on.
+    from roborobo.records import schema_errors
+    blocker = {"blocker_id": "B0019", "at": "2026-12-04T06:47:00Z", "by": "agent",
+               "status": "open", "kind": "infrastructure",
+               "description": "Local background jobs end with the run that started them."}
+    assert schema_errors(blocker, "blocker.schema.json") == []
+    assert schema_errors(dict(blocker, kind="plumbing"), "blocker.schema.json")
