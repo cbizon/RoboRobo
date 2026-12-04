@@ -788,3 +788,14 @@ def test_a_decision_alternative_can_be_one_word():
     assert schema_errors(decision, "decision.schema.json") == []
     assert schema_errors(dict(decision, alternatives=[""]), "decision.schema.json")
     assert schema_errors(dict(decision, rationale="Because."), "decision.schema.json")
+
+
+def test_a_blocker_can_be_about_infrastructure():
+    # L0026 found that background jobs die with the run that started them: not
+    # its code, its data or its compute budget, but what the program runs on.
+    from roborobo.records import schema_errors
+    blocker = {"blocker_id": "B0019", "at": "2026-12-04T06:47:00Z", "by": "agent",
+               "status": "open", "kind": "infrastructure",
+               "description": "Local background jobs end with the run that started them."}
+    assert schema_errors(blocker, "blocker.schema.json") == []
+    assert schema_errors(dict(blocker, kind="plumbing"), "blocker.schema.json")
