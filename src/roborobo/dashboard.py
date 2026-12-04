@@ -1509,7 +1509,8 @@ def line_page(conn: sqlite3.Connection, program: Program, lid: str, line: dict,
                      "result or decision that ends it, and what would keep it going'></textarea>"
                      "<input name=pin_title maxlength=80 placeholder='Optional: something it "
                      "should always show, for example Current algorithm (pseudocode)'>"
-                     "<textarea name=pin_about placeholder='Optional: what that must show'>"
+                     "<textarea name=pin_about placeholder='Optional: what that must show (left empty, "
+                     "what the line is for, above)'>"
                      "</textarea>")
     if branching:
         out.append(f"<details class=more><summary>Branch a new line from {esc(lid)}</summary>"

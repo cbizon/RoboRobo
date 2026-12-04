@@ -1359,6 +1359,9 @@ def test_branch_a_new_line_from_the_dashboard(served, tmp_path, acting):
     look(served, db)
     dashboard_page(served, tmp_path, db)
     assert "<summary>Branch a new line from L0001</summary>" in line_page_of(tmp_path, "L0001")
+    code, said = acting(action="branch", line="L0001", name="Lid", purpose="p" * 20,
+                        closes_when="x", pin_about="Drift against time.")
+    assert code == 403 and "give it a title" in said
     code, said = acting(action="branch", line="L0001", name="Lid", purpose="", closes_when="x")
     assert code == 403 and "a line starts with a clear definition" in said
     code, said = acting(action="branch", line="L0001", name="Lid", referer="/demo/lines/L0004.html",
@@ -1390,6 +1393,23 @@ def test_branch_a_new_line_from_the_dashboard(served, tmp_path, acting):
         any("lines/L0004/instruction.md" in p for p in prompts(tmp_path))
     assert "This is a new line, Lid, branching from L0001." in \
         (served / "lines" / "L0004" / "instruction.md").read_text()
+
+
+def test_a_branch_can_pin_with_a_title_alone(served, tmp_path, acting):
+    """Chris, Dec 4: the form calls "what that must show" optional, but a pin
+    title without it was refused. Left empty, it is what the line is for."""
+    db = conn(tmp_path)
+    look(served, db)
+    dashboard_page(served, tmp_path, db)
+    purpose = "Build the fast version of the phase diagram using the grapenuts code from L0020."
+    code, said = acting(action="branch", line="L0001", name="Fast loop, grape nuts",
+                        referer="/demo/lines/L0004.html", purpose=purpose, closes_when="A completed diagram.",
+                        pin_title="Show the diagram.", pin_about="")
+    assert code == 200 and "is open, branching from L0001" in said
+    opened = json.loads((served / "ledger" / "lines.jsonl").read_text().splitlines()[-1])
+    assert opened["pinned"] == [{"slug": "show-the-diagram", "title": "Show the diagram.",
+                                 "about": purpose}]
+    assert run("check", "--repo", served) == 0
 
 
 def test_branches_sit_under_their_parent(served, tmp_path):

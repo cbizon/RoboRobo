@@ -256,8 +256,10 @@ def branch(program: Program, parent: str, name: str, purpose: str, closes_when: 
     if not purpose or not closes_when:
         raise Refused("say what the line is for and what would close it: a line starts with a "
                       "clear definition")
-    if bool(pin_title) != bool(pin_about):
-        raise Refused("to pin something, give both its title and what it must show")
+    if pin_about and not pin_title:
+        raise Refused("to pin something, give it a title")
+    if pin_title and not pin_about:  # what it must show is then what the line is for
+        pin_about = purpose
     if max(len(purpose), len(closes_when), len(pin_about)) > MAX_TEXT or len(pin_title) > 80:
         raise Refused("that is too long")
     at = now(program)
