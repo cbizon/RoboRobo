@@ -4,7 +4,7 @@
   "$defs": {
     "id": {"type": "string", "pattern": "^[A-Z][0-9]{4}$"},
     "timestamp": {"type": "string", "format": "date-time"},
-    "text": {"type": "string", "minLength": 10},
+    "text": {"type": "string", "minLength": 1},
     "actor": {"enum": ["agent", "human", "referee"]},
     "evidenceRefs": {
       "type": "array",

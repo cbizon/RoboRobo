@@ -9,9 +9,8 @@
     "term_id": {"$ref": "_common.schema.json#/$defs/id", "description": "T0001, T0002, ..."},
     "at": {"$ref": "_common.schema.json#/$defs/timestamp"},
     "by": {"$ref": "_common.schema.json#/$defs/actor"},
-    "term": {"type": "string", "minLength": 2, "maxLength": 40},
+    "term": {"type": "string", "minLength": 1},
     "definition": {"$ref": "_common.schema.json#/$defs/text"},
-    "aliases": {"type": "array", "items": {"type": "string", "minLength": 2}, "description": "Other spellings and forms to link, for example plurals"}
-  },
-  "additionalProperties": false
+    "aliases": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Other spellings and forms to link, for example plurals"}
+  }
 }

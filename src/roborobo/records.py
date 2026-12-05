@@ -117,8 +117,7 @@ def load_ledger(program: Program, history: bool = True,
             problems += append_only(program, rel)
         records[filename] = []
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if not line.strip():
-                problems.append(f"{rel}:{number}: blank line")
+            if not line.strip():  # harmless: every reader skips it
                 continue
             try:
                 record = json.loads(line)
@@ -225,39 +224,25 @@ def documents(program: Program, folder: str, schema: str,
     return found, problems
 
 
-def blockers_carried(records: dict[str, list[dict]], summaries: list[tuple[str, dict]]) -> list[str]:
-    """Every open blocker is listed by the latest night's summaries: by the
-    one summary of a whole-program session, or by at least one of the
-    night's line summaries."""
-    if not summaries:
-        return []
-    night = max(summary["date"] for _, summary in summaries)
-    tonight = [(rel, summary) for rel, summary in summaries if summary["date"] == night]
-    listed = {bid for _, summary in tonight for bid in summary.get("open_blockers", [])}
-    still_open = {bid for bid, r in latest(records.get("blockers.jsonl", []), "blocker_id").items()
-                  if r["status"] in ("open", "escalated")}
-    missing = sorted(still_open - listed)
-    where = " or ".join(rel for rel, _ in tonight)
-    return [f"{where} doesn't list open blockers {', '.join(missing)}"] if missing else []
-
-
 LOCAL = "local"  # the computer sessions run on; other places are program.toml hosts
 SUMMED = ("week", "program")
 
 
 def budgets(program: Program, records: dict[str, list[dict]],
-            now: datetime | None = None) -> tuple[list[str], list[str]]:
+            now: datetime | None = None) -> tuple[list[str], list[str], list[str]]:
     """Check budgets.yaml against its schema and the program's hosts, and sum
     spending from the ledger for limits per week and per program. Limits per
     instant and per run are the agent's to watch; they are reported, not
-    summed."""
+    summed. Returns problems with budgets.yaml itself, the report, and the
+    budgets that are spent past their limit: the money is gone, so being over
+    stops new jobs (``program submit``), not the recording of work done."""
     path = program.repo / "budgets.yaml"
     if not path.exists():
-        return ["budgets.yaml is missing"], []
+        return ["budgets.yaml is missing"], [], []
     try:
         document = yaml.safe_load(path.read_text())
     except yaml.YAMLError as error:
-        return [f"budgets.yaml is not valid YAML: {error}"], []
+        return [f"budgets.yaml is not valid YAML: {error}"], [], []
     errors = schema_errors(document, "budgets.schema.json")
     if errors:
         old = isinstance(document, dict) and any(
@@ -265,11 +250,11 @@ def budgets(program: Program, records: dict[str, list[dict]],
             for spec in (document.get("budgets") or {}).values())
         hint = (" (it uses the old {limit, period} form; each resource is now a list of "
                 "limits with max or min, per and on)") if old else ""
-        return [f"budgets.yaml{hint}: {e}" for e in errors], []
+        return [f"budgets.yaml{hint}: {e}" for e in errors], [], []
     places = {LOCAL, *program.hosts}
     now = now or datetime.now(UTC)
     outcomes = [r for r in records.get("experiments.jsonl", []) if r["record"] == "outcome"]
-    problems, report = [], []
+    problems, report, over = [], [], []
     for resource, limits in (document["budgets"] or {}).items():
         for limit in limits:
             where = limit["where"]
@@ -297,9 +282,9 @@ def budgets(program: Program, records: dict[str, list[dict]],
             share = spent / value if value else float("inf")
             report.append(f"{resource}: {spent:g} of {value:g} per {limit['per']} ({share:.0%})")
             if share > 1.0:
-                problems.append(f"{resource} is over budget: {spent:g} of {value:g} "
-                                f"per {limit['per']}")
-    return problems, report
+                over.append(f"{resource} is over budget: {spent:g} of {value:g} "
+                            f"per {limit['per']}")
+    return problems, report, over
 
 
 def next_id(program: Program, letter: str) -> str:

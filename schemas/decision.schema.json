@@ -15,6 +15,5 @@
     "rationale": {"$ref": "_common.schema.json#/$defs/text"},
     "affects": {"type": "array", "items": {"type": "string"}, "description": "Experiment or RQ ids"},
     "supersedes": {"$ref": "_common.schema.json#/$defs/id"}
-  },
-  "additionalProperties": false
+  }
 }

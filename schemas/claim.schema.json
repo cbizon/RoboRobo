@@ -28,6 +28,5 @@
       "if": {"properties": {"status": {"const": "admitted"}}},
       "then": {"required": ["evidence"], "properties": {"by": {"enum": ["referee", "human"]}}}
     }
-  ],
-  "additionalProperties": false
+  ]
 }

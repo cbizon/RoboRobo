@@ -206,7 +206,6 @@ class LineResult:
 # Problems only the scientist can resolve: their own files or their approval.
 # Everything else a check finds on a line's branch is the line's to fix.
 HUMAN = re.compile(r"approv|human-only", re.IGNORECASE)
-DRIFT = "differs from RoboRobo's template"
 
 
 def needs_human(problem: str) -> bool:
@@ -228,10 +227,9 @@ def after_run(program: Program, who: str, expected: str) -> tuple[list[str], boo
     """What's wrong after a run, and whether its work can go into main.
 
     In a line's own worktree (the service), what the run left uncommitted is
-    saved on the line's branch, and rendered files out of date are not the
-    line's doing (the service renders them on main, and the branch takes them
-    in). Whatever else is wrong keeps the work out of main until a run fixes
-    it; whether that needs the scientist is the service's to decide."""
+    saved on the line's branch. Whatever ``program check`` fails on keeps the
+    work out of main until a run fixes it; whether that needs the scientist is
+    the service's to decide."""
     problems = []
     line_tree = program.repo != program.home
     if not (program.repo / expected).exists():
@@ -247,8 +245,6 @@ def after_run(program: Program, who: str, expected: str) -> tuple[list[str], boo
             problems.append(f"the {who} left uncommitted changes: " + "; ".join(dirty[:5]))
             return problems, False
     failed, _ = check_program(program)
-    if line_tree:
-        failed = [p for p in failed if DRIFT not in p]
     if failed:
         problems += [f"program check after the {who}: {p}" for p in failed]
         return problems, False
