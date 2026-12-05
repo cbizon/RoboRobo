@@ -67,7 +67,7 @@ from pathlib import Path
 from roborobo import artifacts
 from roborobo.config import Program
 from roborobo.gitutil import git, show
-from roborobo.records import next_id
+from roborobo.records import budgets, load_ledger, next_id
 
 ACTIVE = {"PENDING", "RUNNING", "REQUEUED", "RESIZING", "SUSPENDED", "CONFIGURING",
           "COMPLETING", "STAGE_OUT", "SIGNALING", "REQUEUE_HOLD", "REQUEUE_FED"}
@@ -436,6 +436,10 @@ def submit(program: Program, host_name: str, experiment: str, command: list[str]
     if reg["host"] != h.name:
         raise SystemExit(f"{experiment} is registered to run on {reg['host']}, not {h.name}; "
                          "register a new experiment that supersedes it to move it")
+    over = budgets(program, load_ledger(program, history=False, validate=False)[0])[2]
+    if over:
+        raise SystemExit("; ".join(over) + ". No new jobs until the scientist raises the "
+                         "limit in budgets.yaml; record a blocker and ask")
     if rev == "HEAD":
         clean(program.repo, "the job runs the committed code", RECORDS)
     code = resolve(program.repo, "code", rev)

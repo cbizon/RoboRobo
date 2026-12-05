@@ -304,6 +304,25 @@ def test_experiment_with_outcome_is_refused(program):
         "submit", "--repo", program, "--host", "hatteras", "--experiment", "E0001", "--", "true")
 
 
+def test_no_new_jobs_once_a_budget_is_spent(program):
+    # Being over budget used to fail program check, which kept the line's
+    # recorded work out of main though the money was already gone. Now it
+    # stops what would spend more.
+    (program / "budgets.yaml").write_text(
+        "budgets:\n  cpu_hours:\n    - {max: 1, per: program, where: [local, hatteras]}\n")
+    outcome = {"record": "outcome", "experiment_id": "E0001", "at": "2026-11-19T13:00:00Z",
+               "by": "agent", "status": "supported", "result": "It ran long.",
+               "cost_actual": {"cpu_hours": 3}, "evidence": []}
+    with (program / "ledger" / "experiments.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(dict(REGISTRATION, experiment_id="E0002")) + "\n")
+        ledger.write(json.dumps(dict(outcome, experiment_id="E0002")) + "\n")
+    git(program, "commit", "-q", "-am", "spent")
+    refused = str(run("submit", "--repo", program, "--host", "hatteras", "--experiment",
+                      "E0001", "--", "true"))
+    assert "cpu_hours is over budget: 3 of 1 per program" in refused
+    assert "No new jobs" in refused
+
+
 def test_uncommitted_code_is_refused(program):
     (program / "sim.sh").write_text("echo changed\n")
     assert "commit first" in run("submit", "--repo", program, "--host", "hatteras",

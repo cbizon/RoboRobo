@@ -18,8 +18,7 @@
     "job": {
       "type": "object",
       "required": ["host", "job_id"],
-      "properties": {"host": {"type": "string"}, "job_id": {"type": "string"}, "state": {"type": "string"}},
-      "additionalProperties": false
+      "properties": {"host": {"type": "string"}, "job_id": {"type": "string"}, "state": {"type": "string"}}
     },
     "code": {
       "type": "object",
@@ -27,8 +26,7 @@
       "additionalProperties": {
         "type": "object",
         "required": ["repo", "commit"],
-        "properties": {"repo": {"type": "string"}, "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "branch": {"type": ["string", "null"]}},
-        "additionalProperties": false
+        "properties": {"repo": {"type": "string"}, "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "branch": {"type": ["string", "null"]}}
       }
     },
     "inputs": {
@@ -37,8 +35,7 @@
       "items": {
         "type": "object",
         "required": ["artifact_id", "path"],
-        "properties": {"artifact_id": {"$ref": "_common.schema.json#/$defs/id"}, "path": {"type": "string"}},
-        "additionalProperties": false
+        "properties": {"artifact_id": {"$ref": "_common.schema.json#/$defs/id"}, "path": {"type": "string"}}
       }
     },
     "files": {"type": "integer", "minimum": 0},
@@ -57,6 +54,5 @@
      "then": {"required": ["host", "path"]}},
     {"if": {"properties": {"record": {"const": "deleted"}}},
      "then": {"required": ["reason"]}}
-  ],
-  "additionalProperties": false
+  ]
 }

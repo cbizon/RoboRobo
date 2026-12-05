@@ -53,7 +53,9 @@ with {{scientist}}'s signature, so trying would fail anyway, and loudly.
    the summary, and stop. If it reports one of {{scientist}}'s files
    (changed, new, missing, or an approval that doesn't count), that is never
    yours to fix: record a blocker saying exactly what it reported and what
-   you ran just before, write the summary, and stop.
+   you ran just before, write the summary, and stop. Lines marked
+   `warning:` don't fail it: tidy them when it's cheap, and never stop work
+   over one.
 7. Do any start-of-session checks `BRIEF.md` lists.
 
 ## What was asked

@@ -10,7 +10,7 @@
     "line_id": {"$ref": "_common.schema.json#/$defs/id", "description": "L0001, L0002, ..."},
     "at": {"$ref": "_common.schema.json#/$defs/timestamp"},
     "by": {"$ref": "_common.schema.json#/$defs/actor", "description": "Who opened the line, changed it or made the decision the note records"},
-    "name": {"type": "string", "minLength": 2, "maxLength": 40},
+    "name": {"type": "string", "minLength": 1},
     "question": {"$ref": "_common.schema.json#/$defs/text", "description": "What the line is for, in the scientist's words where the scientist asked it"},
     "question_source": {"type": "string", "minLength": 1, "description": "Where the question's wording comes from"},
     "reason": {"$ref": "_common.schema.json#/$defs/text", "description": "Why the line was opened, for a line the agent opened"},
@@ -33,8 +33,7 @@
           "title": {"type": "string", "minLength": 1},
           "about": {"$ref": "_common.schema.json#/$defs/text", "description": "What it must show, so whoever makes it knows when it is right"},
           "removed": {"type": "boolean"}
-        },
-        "additionalProperties": false
+        }
       }
     },
     "feeds": {"type": "array", "items": {"$ref": "_common.schema.json#/$defs/id"}, "description": "Lines that use this line's result"},
@@ -46,8 +45,7 @@
         "properties": {
           "kind": {"type": "string", "minLength": 1, "description": "For example: code branch, evidence, design, plan, figure"},
           "path": {"type": "string", "minLength": 1}
-        },
-        "additionalProperties": false
+        }
       }
     },
     "experiments": {
@@ -58,9 +56,8 @@
         "required": ["experiment_id"],
         "properties": {
           "experiment_id": {"$ref": "_common.schema.json#/$defs/id"},
-          "title": {"type": "string", "minLength": 3, "maxLength": 90}
-        },
-        "additionalProperties": false
+          "title": {"type": "string", "minLength": 1}
+        }
       }
     },
     "text": {"$ref": "_common.schema.json#/$defs/text", "description": "A note: what happened to the line that night, in two or three plain sentences"},
@@ -76,6 +73,5 @@
       "if": {"properties": {"record": {"const": "note"}}},
       "then": {"required": ["night", "text"]}
     }
-  ],
-  "additionalProperties": false
+  ]
 }

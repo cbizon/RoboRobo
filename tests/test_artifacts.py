@@ -40,9 +40,10 @@ def finished_job(program, *command):
 
 def test_local_data_must_be_recorded(program, capsys):
     make(data(program) / "runs" / "E0001" / "a.txt")
-    problems, _ = artifact_check(program)
-    assert problems == ["the data folder has unrecorded data: runs/E0001/. Record data with "
-                        "`program record <folder>`; scratch goes in tmp/"]
+    problems, notes = artifact_check(program)
+    assert problems == []  # a warning: nothing is lost, it's an omission
+    assert notes == ["warning: the data folder has unrecorded data: runs/E0001/. Record data "
+                     "with `program record <folder>`; scratch goes in tmp/"]
     assert run("record", "--repo", program, data(program) / "runs" / "E0001") == 0
     assert "created A0001 for runs/E0001" in capsys.readouterr().out
     assert artifact_check(program) == ([], [])
@@ -276,8 +277,9 @@ def test_another_lines_run_folder_is_not_this_checkouts_problem(program):
     assert problems == []
     assert notes == ["data of experiments registered on another line, not checked here: runs/E0102/"]
     make(data(program) / "runs" / "E0001" / "out.json")  # this checkout's own experiment
-    problems, _ = artifact_check(program)
-    assert "unrecorded data: runs/E0001/" in problems[0] and "E0102" not in problems[0]
+    problems, notes = artifact_check(program)
+    (warning,) = [n for n in notes if "unrecorded data" in n]
+    assert problems == [] and "runs/E0001/" in warning and "E0102" not in warning
 
 
 def test_record_is_run_by_the_service_for_agent_pods():
@@ -306,8 +308,8 @@ def test_a_running_lines_folder_does_not_fail_another_lines_merge(program, tmp_p
     merged, had an unrecorded folder: another line's, written by its run in
     progress. A line running now answers for its own folder when it ends."""
     make(data(program) / "runs" / "E0001" / "partial.log")  # E0001 is L0001's
-    problems, _ = artifact_check(program)
-    assert any("unrecorded data: runs/E0001/" in p for p in problems)  # not running: a problem
+    _, notes = artifact_check(program)
+    assert any("unrecorded data: runs/E0001/" in n for n in notes)  # not running: a warning
     database = tmp_path / "service.db"
     conn = sqlite3.connect(database)
     conn.execute("CREATE TABLE runs (program TEXT, line TEXT, ended TEXT)")
@@ -319,4 +321,4 @@ def test_a_running_lines_folder_does_not_fail_another_lines_merge(program, tmp_p
     assert notes == ["data of lines running now, checked when their runs end: runs/E0001/"]
     conn.execute("UPDATE runs SET ended = 'now'")
     conn.commit()
-    assert any("runs/E0001/" in p for p in artifact_check(program)[0])  # the run over: it counts
+    assert any("runs/E0001/" in n for n in artifact_check(program)[1])  # the run over: it counts

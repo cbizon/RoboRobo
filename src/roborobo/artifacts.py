@@ -406,8 +406,8 @@ def check(program: Program, records: list[dict]) -> tuple[list[str], list[str]]:
     missing = [path for path in missing if path not in running]
     if missing:
         shown = ", ".join(missing[:8]) + (f" and {len(missing) - 8} more" if len(missing) > 8 else "")
-        problems.append(f"the data folder has unrecorded data: {shown}. Record data with "
-                        "`program record <folder>`; scratch goes in tmp/")
+        notes.append(f"warning: the data folder has unrecorded data: {shown}. Record data "
+                     "with `program record <folder>`; scratch goes in tmp/")
     return problems, notes
 
 

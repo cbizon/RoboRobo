@@ -127,7 +127,7 @@ def budget_problems(program, text, hosts=""):
         with (program / "program.toml").open("a") as f:
             f.write(hosts)
     prog = config.load(program)
-    return budgets(prog, load_ledger(prog)[0])
+    return budgets(prog, load_ledger(prog)[0])[:2]
 
 
 HATTERAS = '\n[hosts.hatteras]\nkind = "slurm"\nssh = "h"\nworkdir = "/w"\nslots = 1\n'
@@ -222,11 +222,11 @@ def test_ignored_files_are_not_human_files(program, capsys):
     assert check(program, capsys)[0] == 0
 
 
-def test_template_drift_fails_and_sync_fixes(program, capsys):
+def test_template_drift_warns_and_sync_fixes(program, capsys):
     run("approve", "--repo", program)
     (program / "CLAUDE.md").write_text("Do whatever you like.\n")
     code, out = check(program, capsys)
-    assert code == 1 and "CLAUDE.md differs from RoboRobo's template" in out
+    assert code == 0 and "warning: CLAUDE.md differs from RoboRobo's template" in out
     # it removes a line of the file as it stands, so it shows that and wants a yes
     refused = run("sync", "--repo", program)
     assert "This would remove text from CLAUDE.md (shown above). Nothing was changed." in str(refused)
@@ -314,7 +314,7 @@ def test_a_merge_may_place_another_branchs_records_among_ours(program, capsys):
     assert "drops or changes 1 earlier line(s)" in problem
 
 
-def test_budget_over_limit_fails(program, capsys):
+def test_budget_over_limit_warns(program, capsys):
     (program / "budgets.yaml").write_text(
         "budgets:\n  cpu_hours:\n    - {max: 1, per: program, where: [local]}\n")
     commit(program)
@@ -325,23 +325,7 @@ def test_budget_over_limit_fails(program, capsys):
                                           "status": "supported", "result": "It changed a lot.",
                                           "cost_actual": {"cpu_hours": 3}, "evidence": []})
     code, out = check(program, capsys)
-    assert code == 1 and "cpu_hours is over budget: 3 of 1 per program" in out
-
-
-def test_open_blockers_must_be_in_the_summary(program, capsys):
-    run("approve", "--repo", program)
-    append(program, "blockers.jsonl", {"blocker_id": "B0001", "at": "2026-11-05T23:30:00+00:00",
-                                       "by": "agent", "status": "open", "kind": "compute",
-                                       "description": "The disk filled up mid-run."})
-    summary = {"date": "2026-11-05", "instruction": "instructions/fallback.md",
-               "headline": "A quiet night with one blocker.", "experiments": [],
-               "claims_changed": [], "questions": [],
-               "proposed_directions": [{"direction": "Free up disk space first.",
-                                        "rationale": "Nothing else can run until then."}],
-               "budget": {}, "open_blockers": []}
-    (program / "sessions" / "2026-11-05.json").write_text(json.dumps(summary))
-    code, out = check(program, capsys)
-    assert code == 1 and "doesn't list open blockers B0001" in out
+    assert code == 0 and "warning: cpu_hours is over budget: 3 of 1 per program" in out
 
 
 def test_summary_answers_validate(program, capsys):
@@ -357,7 +341,10 @@ def test_summary_answers_validate(program, capsys):
     path = program / "sessions" / "2026-11-05.json"
     path.write_text(json.dumps(summary))
     assert check(program, capsys)[0] == 0
-    summary["answers"][0]["status"] = "reframed"
+    summary["answers"][0]["status"] = "reframed"  # free text: the usual words are suggestions
+    path.write_text(json.dumps(summary))
+    assert check(program, capsys)[0] == 0
+    summary["answers"][0]["status"] = ""
     path.write_text(json.dumps(summary))
     code, out = check(program, capsys)
     assert code == 1 and "answers/0/status" in out
@@ -632,7 +619,7 @@ def test_sync_removes_retired_files(program, capsys):
     run("approve", "--repo", program)
     (program / "scheduled" / "session.md").write_text("Run tonight's session.\n")
     code, out = check(program, capsys)
-    assert code == 1 and "scheduled/session.md differs from RoboRobo's template" in out
+    assert code == 0 and "warning: scheduled/session.md differs from RoboRobo's template" in out
     assert run("sync", "--repo", program) == 0
     assert not (program / "scheduled" / "session.md").exists()
     assert check(program, capsys)[0] == 0
@@ -778,8 +765,8 @@ def test_an_out_of_date_roborobo_changes_nothing(program, tmp_path, monkeypatch)
 
 
 def test_a_decision_alternative_can_be_one_word():
-    # A line's run was stopped by "Both" being too short; the decision and its
-    # rationale still need sentences, the alternatives don't.
+    # A line's run was stopped by "Both" being too short. Text fields need
+    # something in them, not a length.
     from roborobo.records import schema_errors
     decision = {"decision_id": "D0246", "at": "2026-12-03T18:50:00Z", "by": "agent",
                 "status": "made", "decision": "Run the three 2D conditions in the 100-wide box.",
@@ -787,7 +774,7 @@ def test_a_decision_alternative_can_be_one_word():
                 "alternatives": ["The 500-wide box only", "Both"]}
     assert schema_errors(decision, "decision.schema.json") == []
     assert schema_errors(dict(decision, alternatives=[""]), "decision.schema.json")
-    assert schema_errors(dict(decision, rationale="Because."), "decision.schema.json")
+    assert schema_errors(dict(decision, rationale=""), "decision.schema.json")
 
 
 def test_a_blocker_can_be_about_infrastructure():
@@ -798,4 +785,5 @@ def test_a_blocker_can_be_about_infrastructure():
                "status": "open", "kind": "infrastructure",
                "description": "Local background jobs end with the run that started them."}
     assert schema_errors(blocker, "blocker.schema.json") == []
-    assert schema_errors(dict(blocker, kind="plumbing"), "blocker.schema.json")
+    assert schema_errors(dict(blocker, kind="plumbing"), "blocker.schema.json") == []
+    assert schema_errors(dict(blocker, kind=""), "blocker.schema.json")

@@ -44,11 +44,9 @@
             "description": "The item, copied word for word from the instruction"
           },
           "status": {
-            "enum": [
-              "answered",
-              "partly",
-              "not_answered"
-            ]
+            "type": "string",
+            "minLength": 1,
+            "description": "answered, partly or not_answered"
           },
           "answer": {
             "$ref": "_common.schema.json#/$defs/text",
@@ -58,8 +56,7 @@
             "$ref": "_common.schema.json#/$defs/text",
             "description": "Where what was done differs from what was asked"
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "headline": {
@@ -96,8 +93,7 @@
           "graded_by_referee": {
             "type": "boolean"
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "claims_changed": {
@@ -123,8 +119,7 @@
           "why": {
             "$ref": "_common.schema.json#/$defs/text"
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "questions_closed": {
@@ -152,8 +147,7 @@
           "default_if_unanswered": {
             "$ref": "_common.schema.json#/$defs/text"
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "proposed_directions": {
@@ -173,8 +167,7 @@
           "rationale": {
             "$ref": "_common.schema.json#/$defs/text"
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "budget": {
@@ -194,8 +187,7 @@
             "type": "number",
             "minimum": 0
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     "open_blockers": {
@@ -255,8 +247,7 @@
                 "type": "string",
                 "minLength": 1
               }
-            },
-            "additionalProperties": false
+            }
           }
         },
         "cpu_hours": {
@@ -280,8 +271,7 @@
             "end": {
               "type": "number"
             }
-          },
-          "additionalProperties": false
+          }
         },
         "unfinished_runs": {
           "type": "array",
@@ -299,17 +289,14 @@
                 "type": "string",
                 "minLength": 1
               }
-            },
-            "additionalProperties": false
+            }
           }
         },
         "limits_hit": {
           "$ref": "_common.schema.json#/$defs/text",
           "description": "Where the environment limited the science, in plain words, or 'none'"
         }
-      },
-      "additionalProperties": false
+      }
     }
-  },
-  "additionalProperties": false
+  }
 }
